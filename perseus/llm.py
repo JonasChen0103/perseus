@@ -1,7 +1,7 @@
 """Model client. One OpenAI-compatible code path for every backend (DeepSeek, LM Studio, Ollama).
 
 Configured only through the environment:
-  PERSEUS_BASE_URL   e.g. https://api.deepseek.com  or  https://<lab-host>/v1
+  PERSEUS_BASE_URL   e.g. http://host.docker.internal:1234/v1  or  https://<your-host>/v1
   PERSEUS_API_KEY    key or token for that endpoint
   PERSEUS_MODEL      model name as that endpoint lists it
 """

@@ -88,7 +88,9 @@ language.
 ## Requirements
 
 - Docker Desktop, or Docker Engine with Compose v2
-- An OpenAI-compatible chat completions endpoint with tool calling
+- An OpenAI-compatible chat completions endpoint with tool calling, serving a model loaded with a
+  context length of at least 32,768 tokens. With the default settings, one request of a recorded
+  run reached about 25,000 tokens.
 - About 4 GB of disk for the images. The first build downloads Ghidra.
 
 ## Quick start
@@ -98,6 +100,14 @@ git clone https://github.com/JonasChen0103/perseus.git
 cd perseus
 cp .env.example .env          # set the model endpoint, see Configuration
 docker compose up -d --build
+```
+
+On Linux, create the run-log directory for the app's user before the first start. Docker would
+otherwise create it owned by root, and the app, which runs as uid 10001, could not write to it.
+Docker Desktop on Windows and macOS does not need this.
+
+```bash
+mkdir -p runs && sudo chown 10001:10001 runs
 ```
 
 Open <http://127.0.0.1:8765>.
@@ -123,7 +133,7 @@ Settings live in `.env`, which git ignores.
 | `PERSEUS_MODEL` | Model name as the endpoint lists it |
 | `ABUSE_CH_AUTH_KEY` | Optional. Free key from <https://auth.abuse.ch/>, needed to download samples by SHA256 |
 | `PERSEUS_MAX_STEPS` | Maximum model turns per run. Default 30 |
-| `PERSEUS_CONTEXT_CHARS` | Conversation size, in characters, before old tool output is trimmed. Default 60000. Keep it under the model's context length at roughly 4 characters per token |
+| `PERSEUS_CONTEXT_CHARS` | Conversation size, in characters, before old tool output is trimmed. Default 60000. The tool definitions and the playbook come on top of it, so the default needs a context length of about 32k tokens. Lower it for a smaller context |
 | `PERSEUS_MAX_TOKENS` | Output limit per turn. Unset uses the endpoint's default |
 | `PERSEUS_TEMPERATURE` | Default 0.2 |
 | `PERSEUS_EXTRA_BODY` | Extra request fields as JSON, for provider-specific options |
@@ -245,7 +255,8 @@ this repository. Samples are fetched from [MalwareBazaar](https://bazaar.abuse.c
 of use.
 
 The viewer's typefaces (Chakra Petch and JetBrains Mono, both under the SIL Open Font License 1.1)
-are also fetched at build time and served by the app itself, so the page loads nothing from outside while it is open.
+are also fetched at build time and served by the app itself, so the page loads nothing from outside
+while it is open.
 
 ## Background
 

@@ -183,12 +183,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
             return
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)))
+            body = json.loads(self.rfile.read(max(0, min(int(self.headers.get("Content-Length", 0)), 4096))))
             self._json({"run": _start(str(body.get("source", "")), str(body.get("value", "")).strip(),
                                       str(body.get("lang", "zh")))})
         except RuntimeError as e:
             self._json({"error": str(e)}, 409)
-        except (ValueError, TypeError) as e:
+        except (ValueError, TypeError, AttributeError) as e:
             self._json({"error": str(e) or "bad request"}, 400)
 
 

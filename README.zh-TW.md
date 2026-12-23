@@ -63,7 +63,7 @@ app 容器（有網路）                          worker 容器（沒有網路�
 ## 需求
 
 - Docker Desktop，或 Docker Engine 加 Compose v2
-- 支援 tool calling 的 OpenAI 相容 chat completions 端點
+- 支援 tool calling 的 OpenAI 相容 chat completions 端點，模型載入時的 context 長度至少 32,768 tokens。用預設設定時，實際分析中單次請求最多用到約 25,000 tokens。
 - 映像檔約需 4 GB 磁碟空間。第一次建置會下載 Ghidra。
 
 ## 快速開始
@@ -73,6 +73,12 @@ git clone https://github.com/JonasChen0103/perseus.git
 cd perseus
 cp .env.example .env          # 設定模型端點，見「設定」
 docker compose up -d --build
+```
+
+在 Linux 上，第一次啟動前要先建立存放分析紀錄的目錄並交給 app 的使用者。否則 Docker 會用 root 建立它，以 uid 10001 執行的 app 就寫不進去。Windows 和 macOS 的 Docker Desktop 不需要這一步。
+
+```bash
+mkdir -p runs && sudo chown 10001:10001 runs
 ```
 
 打開 <http://127.0.0.1:8765>。
@@ -97,7 +103,7 @@ docker run --rm -v perseus_inbox:/out perseus-fixture
 | `PERSEUS_MODEL` | 端點列出的模型名稱 |
 | `ABUSE_CH_AUTH_KEY` | 選填。到 <https://auth.abuse.ch/> 免費取得，用 SHA256 下載樣本時需要 |
 | `PERSEUS_MAX_STEPS` | 每次分析模型最多回合數，預設 30 |
-| `PERSEUS_CONTEXT_CHARS` | 對話超過多少字元就開始裁掉舊的工具輸出，預設 60000。以每個 token 約 4 個字元估算，要低於模型的 context 長度 |
+| `PERSEUS_CONTEXT_CHARS` | 對話超過多少字元就開始裁掉舊的工具輸出，預設 60000。工具定義和分析手冊會另外佔用空間，所以預設值需要約 32k tokens 的 context 長度。context 較小時請調低 |
 | `PERSEUS_MAX_TOKENS` | 每回合的輸出上限。不設定就用端點的預設值 |
 | `PERSEUS_TEMPERATURE` | 預設 0.2 |
 | `PERSEUS_EXTRA_BODY` | 額外的請求欄位，JSON 格式，用於各家特有的選項 |
