@@ -418,7 +418,7 @@ function renderEvidence() {
   $("ev-title").textContent = t("title_evidence"); $("ev-cmd").textContent = it.name + (it.name === "submit_report" ? "" : " " + Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => k + "=" + String(v).slice(0, 40)).join(" "));
   const r = it.json, list = (a) => (a || []).join("  ");
   if (it.name === "submit_report" && it.verify) {
-    ev.append(table([t("th_check"), t("th_class"), t("th_value"), t("th_why")], it.verify.checks.map((c) => tr(null, [c.ok ? "yes" : "no", t(c.ok ? "pass" : "reject")], ["d", kindText(c)], ["m", checkKind(c) === "rule" && c.ok && c.clean != null ? t("dg_rule_ok", c.clean) : c.value], ["d", c.ok ? "" : whyText(c)]))));
+    ev.append(table([t("th_check"), t("th_class"), t("th_value"), t("th_why")], it.verify.checks.map((c) => tr(null, [c.ok ? "yes" : "no", t(c.ok ? "pass" : "reject")], ["d nw", kindText(c)], ["m", checkKind(c) === "rule" && c.ok && c.clean != null ? t("dg_rule_ok", c.clean) : c.value], ["d", c.ok ? "" : whyText(c)]))));
   } else if (!it.done) { ev.append(el("p", "empty", t("ev_running")));
   } else if (!it.ok || !r) { ev.append(el("div", "raw", it.text || ""));
   } else if (it.name === "decompile") {
