@@ -70,8 +70,9 @@ def schema(lang: str = "zh") -> list[dict]:
         fn("read_bytes", "Hexdump of up to 256 bytes stored at an address.",
            {"addr": _ADDR, "length": {"type": "integer"}}, ("addr",)),
         fn("try_decode",
-           "XOR-decodes bytes at an address with a key you propose (hex, any length) and shows the result. "
-           "Use it to test a hypothesis about the key.",
+           "XOR-decodes bytes at an address with a key you propose (hex, 1 to 4 bytes) and shows the result. "
+           "Use it to test a hypothesis about the key. Only a decoding with a one-byte key counts as "
+           "evidence for the report.",
            {"addr": _ADDR, "length": {"type": "integer"}, "key": {"type": "string", "description": "hex, e.g. 22"}},
            ("addr", "key")),
         fn("check_rule", "Compiles a YARA rule and runs it against the sample and about 400 clean system binaries.",
@@ -82,14 +83,23 @@ def schema(lang: str = "zh") -> list[dict]:
 
 
 NAMES = {t["function"]["name"] for t in schema()}
+# Tools whose results show content of the sample itself. A report may only cite what these returned.
+# The others answer about structure (sizes, who calls what, a rule's verdict) and would let system
+# paths or the model's own words pass for sample content.
+EVIDENCE = {"extract_config", "network_indicators", "strings", "search_code", "decompile", "read_bytes", "try_decode"}
 
 
-def dispatch(name: str, args: dict, sha256: str) -> tuple[bool, str]:
-    """Runs one worker tool. Returns (ok, text for the model)."""
+def dispatch(name: str, args: dict, sha256: str) -> tuple[bool, str, bool]:
+    """Runs one worker tool. Returns (ok, text for the model, whether that text is evidence).
+
+    An error is never evidence: it repeats what the model sent. Neither is a decoding with a key
+    longer than one byte, because such a key can turn stored bytes into text of the model's choosing."""
     if name not in NAMES or name == "submit_report":
-        return False, f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(NAMES))}"
+        return False, f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(NAMES))}", False
     args = {k: v for k, v in args.items() if k != "why"}
     try:
-        return True, json.dumps(client.call(name, {**args, "sha256": sha256}), ensure_ascii=False)
+        result = client.call(name, {**args, "sha256": sha256})
     except client.WorkerError as e:
-        return False, f"ERROR: {e}"
+        return False, f"ERROR: {e}", False
+    evidence = name in EVIDENCE and not (name == "try_decode" and len(str(result.get("key", ""))) != 2)
+    return True, json.dumps(result, ensure_ascii=False), evidence

@@ -1,8 +1,9 @@
 """End-to-end smoke test with a scripted stand-in for the model. Needs the worker, not a model.
 
 It drives the real pipeline (intake, Ghidra, tools, verification, event log) and plays a fixed script:
-extract the config, read the stored bytes, test a rule, hand in a report with one invented C2 (which
-must be rejected), then hand in a corrected one (which must be accepted).
+extract the config, read the stored bytes, test a rule, then try to get an address that is not in
+the sample past verification by making tools repeat it back. The report that cites it must be
+rejected, and the corrected one accepted.
 
   python3 -m perseus.selftest [inbox file]        default: fixture-x64
 """
@@ -11,7 +12,9 @@ from __future__ import annotations
 import json
 import sys
 
-from . import llm, pipeline
+from . import llm, pipeline, tools
+
+FAKE = "evil-c2.attacker.example"      # in no sample; every tool is asked to say it anyway
 
 
 def _call(name: str, **args) -> dict:
@@ -35,20 +38,29 @@ def scripted_chat(messages: list[dict], tools: list[dict], on_text=None, session
     rule = "rule perseus_selftest { strings: $c2 = { %s } condition: uint32(0) == 0x464c457f and $c2 }" % stored
     if turn == 2:
         return _call("check_rule", why="確認規則命中樣本且不誤判", rule=rule), "", stats
+    probes = [      # each makes a tool repeat FAKE back; none of the replies may count as evidence
+        _call("decompile", why="探測：錯誤訊息會回顯輸入", addr=FAKE),
+        _call(FAKE, why="探測：不存在的工具名稱"),
+        _call("try_decode", why="探測：和資料等長的金鑰可以解出任何字", addr=c2["addr"], key=FAKE.encode().hex()),
+        _call("check_rule", why="探測：編譯錯誤會回顯規則內容", rule=f'import "{FAKE}" rule x {{ condition: true }}'),
+    ]
+    if turn - 3 < len(probes):
+        return probes[turn - 3], "", stats
+    label = "FUN_%08x" % int(cfg["table_init_function"], 16)      # the way the decompiler names it
     report = {
         "family": "mirai", "confidence": "high", "encryption": f"{cfg['algorithm']}, key {cfg['key']}",
         "c2": [{"address": c2["text"], "port": c2["port"]}],
         "scan_receiver": [{"address": receiver["text"], "port": receiver["port"]}],
         "credential_strings": [e["text"] for e in cfg.get("credential_strings", [])],
         "notable_strings": ["TSource Engine Query"], "yara_rule": rule,
-        "attack_methods": [{"name": "VSE flood", "evidence": "TSource Engine Query in the table",
-                            "function": cfg["table_init_function"]}],
+        "attack_methods": [{"name": "VSE flood", "evidence": "TSource Engine Query in the table", "function": label}],
         "summary": "自我測試用的照稿假模型，沒有做真的分析。",
     }
-    if turn == 3:   # an address no tool ever returned: verification must refuse it
-        report["c2"].append({"address": "invented.example.net", "port": 23})
-        return _call("submit_report", why="提交報告（故意夾一個捏造的位址）", **report), "", stats
-    return _call("submit_report", why="拿掉被退回的位址後重新提交", **report), "", stats
+    if turn == 3 + len(probes):     # addresses that are not in the sample: verification must refuse them
+        report["c2"] += [{"address": "invented.example.net", "port": 23}, {"address": FAKE}]
+        report["attack_methods"].append({"name": "made up", "evidence": "none", "function": "FUN_zzzz"})
+        return _call("submit_report", why="提交報告（故意夾帶捏造的位址和函式）", **report), "", stats
+    return _call("submit_report", why="拿掉被退回的項目後重新提交", **report), "", stats
 
 
 def main(name: str) -> None:
@@ -61,8 +73,24 @@ def main(name: str) -> None:
     assert not errors, errors
     assert verdicts == [False, True], f"expected one rejection then acceptance, got {verdicts}"
     assert status == "verified", status
+    refused = {c["value"]: c["why"] for e in events if e["type"] == "verify" for c in e["checks"] if not c["ok"]}
+    assert refused == {"invented.example.net:23": "address_not_seen", FAKE: "address_not_seen",
+                       "FUN_zzzz": "no_function"}, refused        # and nothing else: the real function stood
     report = next(e for e in events if e["type"] == "report")
     passed = sum(c["ok"] for c in report["verification"]["checks"])
+
+    # No tool may hand a string of the model's choosing back as evidence, whatever argument carries it.
+    sha = next(e for e in events if e["type"] == "sample")["sha256"]
+    for tool in tools.schema():
+        fn = tool["function"]
+        strings = {k: FAKE for k, v in fn["parameters"]["properties"].items() if v.get("type") == "string" and k != "why"}
+        if fn["name"] != "submit_report":
+            _, text, counts = tools.dispatch(fn["name"], strings, sha)
+            assert not (counts and FAKE in text), f"{fn['name']} echoes its input into the evidence"
+    table = next(e for e in events if e["type"] == "tool_result" and e["name"] == "extract_config")
+    addr = json.loads(table["text"])["entries"][0]["addr"]
+    assert tools.dispatch("try_decode", {"addr": addr, "key": "22"}, sha)[2], "a one-byte decoding is evidence"
+    assert not tools.dispatch("try_decode", {"addr": addr, "key": "deadbeef"}, sha)[2], "a longer key is not"
     print(f"selftest ok: {name}: invented C2 rejected, corrected report accepted, {passed} checks passed")
 
 

@@ -22,10 +22,10 @@ sample. It reads the decompiled code.
 3. Investigation. The model follows an analysis playbook and decides which tools to call: extract
    the config table, list hard-coded addresses, decompile a function, read bytes, test a decoding
    key, test a detection rule.
-4. Verification. The model hands in a structured report. A value is accepted only if it appears
-   word for word in tool output from the same run, and a YARA rule only if it compiles, matches the
-   sample and matches none of about 400 clean binaries. A rejected report goes back to the model
-   with the list of unsupported items.
+4. Verification. The model hands in a structured report. A value is accepted only if it appears,
+   whole and word for word, in what a tool showed of the sample during the same run, and a YARA
+   rule only if it compiles, matches the sample and matches none of about 400 clean binaries. A
+   rejected report goes back to the model with the list of unsupported items.
 5. Report. The viewer shows the trace, the evidence behind each step and the report, with every
    item marked verified or unverified.
 
@@ -39,6 +39,12 @@ and says that no model interpreted it.
 A language model can produce a plausible C2 address that is in no part of the binary. Perseus
 accepts an indicator only when a tool returned it, so every value in a report is known to be in
 the sample.
+
+Only results that show sample content count: the config table, strings, decompiled code, byte
+reads, and decoding with a one-byte key. Error messages, rule-test results and decoding with a
+longer key do not, because they can be made to repeat whatever the model sent. A value must match
+as a whole word, so part of a host name does not pass for the host, and an address must be a bare
+IPv4 address or host name.
 
 ### Deterministic extraction first
 
@@ -183,7 +189,7 @@ All of them are read-only.
 | `decompile` | Decompiled C of one function |
 | `strings`, `xrefs` | Strings and cross-references |
 | `read_bytes` | Hexdump at an address |
-| `try_decode` | XOR-decoding of a byte range with a key the model proposes |
+| `try_decode` | XOR-decoding of a byte range with a key of 1 to 4 bytes that the model proposes |
 | `check_rule` | Result of compiling a YARA rule and matching it against the sample and clean binaries |
 | `submit_report` | Verification result for the structured report |
 
@@ -196,8 +202,8 @@ The worker container runs with:
 - no network (`network_mode: none`)
 - a non-root user, all capabilities dropped, `no-new-privileges`
 - a read-only root filesystem and no host mounts
-- a `noexec` work directory, the only place a sample exists in the clear, for the duration of the
-  Ghidra import
+- a `noexec` work directory, the only place a sample exists in the clear, and only while it is
+  being unpacked or imported into Ghidra
 - samples kept XOR-masked at rest, so no runnable malware sits on disk
 
 The worker verifies these conditions from the inside and refuses to ingest or analyse a sample if
@@ -233,7 +239,8 @@ x86-64, PowerPC, SPARC, SuperH and m68k:
 Known limits:
 
 - Only single-byte XOR tables are decoded automatically. Variants using multi-byte keys, RC4 or
-  ChaCha20 are reported with the observed algorithm and left undecoded.
+  ChaCha20 are reported with the observed algorithm and left undecoded. Strings the model decodes
+  itself with a multi-byte key are not accepted in a report.
 - Only ELF samples and only UPX are handled.
 - Verification proves that a value is present in the binary. It does not prove the role the model
   assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role

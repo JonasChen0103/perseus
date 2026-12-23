@@ -1,11 +1,13 @@
 """Checks a submitted report against what the tools actually returned.
 
-The model's word is never enough: a value counts only if it appears verbatim in tool output from
-this run, a cited function must exist, and the YARA rule must really compile and match.
+The model's word is never enough: a value counts only if it appears, whole, in a result that shows
+content of the sample from this run; a cited function must exist; and the YARA rule must really
+compile and match. The caller decides which results count as evidence (tools.dispatch): errors and
+anything else that repeats the model's own input do not.
 
 Results carry codes, not prose, so the viewer can show them in any language:
-  kind: c2 | scan_receiver | decoy | credential | string | function | rule
-  why : address_not_seen | port_not_seen | not_seen | no_function |
+  kind: c2 | scan_receiver | decoy | credential | string | function | rule | report
+  why : address_not_seen | port_not_seen | not_seen | no_function | bad_address | bad_shape |
         rule_compile | rule_no_match | rule_false_positive
 """
 from __future__ import annotations
@@ -20,56 +22,129 @@ WHY = {
     "port_not_seen": "the port does not appear in any tool output",
     "not_seen": "it does not appear in any tool output",
     "no_function": "the sample has no function at that address",
+    "bad_address": "give a bare IPv4 address or host name, and the port in its own field",
+    "bad_shape": "this field is not in the shape the submit_report schema asks for",
     "rule_compile": "the rule does not compile",
     "rule_no_match": "the rule does not match the sample",
     "rule_false_positive": "the rule also matches clean files",
 }
 
+ENDPOINTS = (("c2", "c2"), ("scan_receiver", "scan_receiver"), ("decoy", "decoy_addresses"))
+_WORD = "0-9A-Za-z_.-"      # characters that continue a word, a number or a host name
+_IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
+_HOST = re.compile(r"(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
 
-def _seen(value: str, transcript: str) -> bool:
-    """True if value appears verbatim in tool output (which is JSON text, so also try it escaped)."""
-    return bool(value) and (value in transcript or json.dumps(value, ensure_ascii=False)[1:-1] in transcript)
+
+def _seen(value: str, evidence: str) -> bool:
+    """True if value appears in the evidence as a whole word, not as a piece of a longer word, number
+    or host name: "cnc" is not seen in "cnc.example.test". Evidence is JSON text, so the escaped
+    spelling is tried too."""
+    for form in {value, json.dumps(value, ensure_ascii=False)[1:-1]} if value else ():
+        before = f"(?<![{_WORD}])" if re.match(f"[{_WORD}]", form) else ""
+        after = f"(?![{_WORD}])" if re.search(f"[{_WORD}]$", form) else ""
+        if re.search(before + re.escape(form) + after, evidence):
+            return True
+    return False
 
 
-def _port_seen(port: int, transcript: str) -> bool:
+def _port_seen(port: int, evidence: str) -> bool:
     """A port from the table shows up as "port": N. One read out of code shows up as a number in the
     decompiled C, in decimal or hex, possibly byte-swapped (htons on a little-endian CPU)."""
     swapped = (port & 0xFF) << 8 | port >> 8
     forms = {str(port), f"0x{port:x}", f"0x{swapped:x}", str(swapped)}
-    return any(re.search(rf"(?<![0-9A-Za-z_]){re.escape(f)}(?![0-9A-Za-z_])", transcript, re.I) for f in forms)
+    return any(re.search(rf"(?<![0-9A-Za-z_]){re.escape(f)}(?![0-9A-Za-z_])", evidence, re.I) for f in forms)
 
 
-def verify(report: dict, transcript: str, sha256: str, call=client.call) -> dict:
+def clean(report) -> tuple[dict, list[str]]:
+    """The report in the shape the schema asks for, and the names of the fields that were not.
+
+    Models, small ones above all, send one object where a list belongs, a string where an object
+    belongs, or "host:port" in the address. What can be read without guessing is kept; the rest is
+    dropped and named, so it is handed back as a rejection instead of breaking the run."""
+    report = report if isinstance(report, dict) else {}
+    bad: list[str] = []
+
+    def text(v) -> str:
+        return v.strip() if isinstance(v, str) else ""
+
+    def items(key: str) -> list:
+        v = report.get(key)
+        return [] if v is None else v if isinstance(v, list) else [v]
+
+    out: dict = {}
+    for key in ("family", "confidence", "encryption", "summary", "yara_rule"):
+        out[key] = text(report.get(key))
+        if not isinstance(report.get(key), (str, type(None))):
+            bad.append(key)
+
+    for _, key in ENDPOINTS:
+        out[key] = []
+        for ep in items(key):
+            ep = {"address": ep} if isinstance(ep, str) else ep if isinstance(ep, dict) else {}
+            addr, port = text(ep.get("address")), ep.get("port")
+            if port is None and (m := re.fullmatch(r"([^:]+):(\d{1,5})", addr)):     # "host:port" in one string
+                addr, port = m.group(1), m.group(2)
+            if isinstance(port, str) and port.isdigit():
+                port = int(port)
+            if not addr or not (port is None or type(port) is int and 0 <= port < 65536):
+                bad.append(key)
+                continue
+            out[key].append({"address": addr, **({"port": port} if port else {}), "evidence": text(ep.get("evidence"))})
+
+    for key in ("credential_strings", "notable_strings", "differences_from_stock_mirai"):
+        out[key] = [v for v in items(key) if isinstance(v, str) and v]
+        if len(out[key]) != len(items(key)):
+            bad.append(key)
+
+    out["attack_methods"] = []
+    for m in items("attack_methods"):
+        m = {"name": m} if isinstance(m, str) else m if isinstance(m, dict) else {}
+        if not text(m.get("name")) or not isinstance(m.get("function"), (str, type(None))):
+            bad.append("attack_methods")
+            continue
+        out["attack_methods"].append({"name": text(m["name"]), "function": text(m.get("function")),
+                                      "evidence": text(m.get("evidence"))})
+    return out, list(dict.fromkeys(bad))
+
+
+def verify(report, evidence: str, sha256: str, call=client.call) -> dict:
+    """Returns {"ok", "checks", "report"}; "report" is the cleaned report the checks refer to."""
+    report, misshapen = clean(report)
     checks: list[dict] = []
 
     def add(kind: str, value, ok: bool, why: str = "", **extra) -> None:
         checks.append({"kind": kind, "value": str(value)[:200], "ok": bool(ok), "why": "" if ok else why, **extra})
 
-    for kind, key in (("c2", "c2"), ("scan_receiver", "scan_receiver"), ("decoy", "decoy_addresses")):
-        for ep in report.get(key) or []:
-            addr, port = str(ep.get("address", "")), ep.get("port")
+    for field in misshapen:
+        add("report", field, False, "bad_shape")
+
+    for kind, key in ENDPOINTS:
+        for ep in report[key]:
+            addr, port = ep["address"], ep.get("port")
             shown = f"{addr}:{port}" if port else addr
-            if not _seen(addr, transcript):
+            if not (_IPV4.fullmatch(addr) or _HOST.fullmatch(addr)):
+                add(kind, shown, False, "bad_address")
+            elif not _seen(addr, evidence):
                 add(kind, shown, False, "address_not_seen")
-            elif port and not _port_seen(int(port), transcript):
+            elif port and not _port_seen(port, evidence):
                 add(kind, shown, False, "port_not_seen")
             else:
                 add(kind, shown, True)
 
     for kind, key in (("credential", "credential_strings"), ("string", "notable_strings")):
-        for s in report.get(key) or []:
-            add(kind, s, _seen(str(s), transcript), "not_seen")
+        for s in report[key]:
+            add(kind, s, _seen(s, evidence), "not_seen")
 
-    cited = [m["function"] for m in report.get("attack_methods") or [] if m.get("function")]
+    cited = [m["function"] for m in report["attack_methods"] if m["function"]]
     if cited:
         try:
             known = call("known_functions", {"sha256": sha256, "addrs": cited})
         except client.WorkerError:
             known = {}
         for addr in cited:
-            add("function", addr, known.get(str(addr), False), "no_function")
+            add("function", addr, known.get(addr, False), "no_function")
 
-    rule = (report.get("yara_rule") or "").strip()
+    rule = report["yara_rule"]
     if rule:
         try:
             r = call("check_rule", {"sha256": sha256, "rule": rule})
@@ -84,7 +159,7 @@ def verify(report: dict, transcript: str, sha256: str, call=client.call) -> dict
         else:
             add("rule", "YARA", True, clean=r.get("clean_files_checked", 0))
 
-    return {"ok": all(c["ok"] for c in checks), "checks": checks}
+    return {"ok": all(c["ok"] for c in checks), "checks": checks, "report": report}
 
 
 def feedback(result: dict) -> str:
@@ -92,19 +167,48 @@ def feedback(result: dict) -> str:
     bad = [f"- {c['kind']} {c['value']!r}: {WHY.get(c['why'], c['why'])}"
            + (f" ({c['detail']})" if c.get("detail") else "") for c in result["checks"] if not c["ok"]]
     return ("Report rejected by automatic verification. These items are not supported:\n" + "\n".join(bad)
-            + "\nRemove them or replace them with values copied exactly from a tool result, then call "
-              "submit_report again.")
+            + "\nRemove them or replace them with values copied whole and exactly from a tool result, then "
+              "call submit_report again.")
 
 
 def demo() -> None:
-    transcript = json.dumps({"entries": [{"text": "cnc.example.test", "port": 23}]})
-    good = verify({"c2": [{"address": "cnc.example.test", "port": 23}]}, transcript, "0" * 64)
-    assert good["ok"], good
-    invented = verify({"c2": [{"address": "evil.example.net", "port": 23}]}, transcript, "0" * 64)
+    sha = "0" * 64
+    evidence = json.dumps({"entries": [{"text": "cnc.example.test", "port": 23}, {"text": "root"}]})
+
+    def why(report: dict) -> list[str]:
+        return [c["why"] for c in verify(report, evidence, sha)["checks"]]
+
+    assert why({"c2": [{"address": "cnc.example.test", "port": 23}]}) == [""]
+    invented = verify({"c2": [{"address": "evil.example.net", "port": 23}]}, evidence, sha)
     assert not invented["ok"] and invented["checks"][0]["why"] == "address_not_seen"
     assert "evil.example.net" in feedback(invented)
-    wrong_port = verify({"c2": [{"address": "cnc.example.test", "port": 2323}]}, transcript, "0" * 64)
-    assert wrong_port["checks"][0]["why"] == "port_not_seen"
+    assert why({"c2": [{"address": "cnc.example.test", "port": 2323}]}) == ["port_not_seen"]
+
+    # a piece of a real value is not the value
+    assert why({"c2": [{"address": "example.test"}]}) == ["address_not_seen"]
+    assert why({"credential_strings": ["roo", "root"]}) == ["not_seen", ""]
+    for junk in ("a", "1", "cnc", "http://cnc.example.test/"):
+        assert why({"c2": [{"address": junk}]}) == ["bad_address"], junk
+
+    # shapes a model may send instead of the schema's: read where that takes no guessing, else rejected
+    assert why({"c2": {"address": "cnc.example.test"}}) == [""]
+    assert why({"c2": ["cnc.example.test:23"]}) == [""]
+    assert why({"c2": [{"address": "cnc.example.test", "port": "23/tcp"}]}) == ["bad_shape"]
+    assert why({"yara_rule": ["rule x { condition: true }"]}) == ["bad_shape"]
+    assert why({"attack_methods": ["udp flood"]}) == []
+    junk = [None, 0, 1.5, True, "x", [], {}, [None], [1], ["x"], [[]], [{}], [{"address": 5}], {"address": []},
+            [{"address": "a", "port": -1}], [{"name": 3}], [{"name": "n", "function": 7}]]
+    for key in ("family", "summary", "yara_rule", "c2", "scan_receiver", "decoy_addresses", "credential_strings",
+                "notable_strings", "differences_from_stock_mirai", "attack_methods"):
+        for value in junk:
+            verify({key: value}, evidence, sha, call=lambda *a: {})        # must not raise
+    verify("not even an object", evidence, sha)
+
+    # one function written wrongly must not take the others down with it
+    table = {"0x401276": True, "FUN_00401000": False}
+    cited = verify({"attack_methods": [{"name": "a", "function": "0x401276"}, {"name": "b", "function": "FUN_00401000"}]},
+                   evidence, sha, call=lambda tool, args: {a: table[a] for a in args["addrs"]})
+    assert [c["ok"] for c in cited["checks"]] == [True, False], cited
     print("verify ok")
 
 

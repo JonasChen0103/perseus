@@ -8,7 +8,8 @@ description: Static analysis playbook for Linux ELF samples of the Mirai IoT bot
 Mirai is an IoT botnet whose source leaked in 2016; most IoT bots since are forks of it. A bot scans
 for devices with default telnet credentials, reports them, takes commands from a command-and-control
 (C2) server and launches DDoS attacks. Samples are static, stripped ELF files for many CPUs, so
-functions have names like `FUN_00401276`. See `reference.md` for the stock layout.
+functions have names like `FUN_00401276`; the tools take that name or the hex address. See
+`reference.md` for the stock layout.
 
 What an analyst wants from a sample: the C2 address and port, the scan-report receiver, the
 credential list, the attack methods, how it differs from stock Mirai, and a detection rule.
@@ -19,8 +20,8 @@ Work in this order. You have a budget of about 12 tool calls: people are watchin
 live, so do not re-derive what a tool has already told you, and do not chase a question for more
 than two or three calls. Report what you could not establish instead.
 
-1. `sample_info` — note the CPU and whether it was packed.
-2. `extract_config` — the deterministic extractor. If `found` is true you now have the XOR key and
+1. `sample_info`: note the CPU and whether it was packed.
+2. `extract_config`: the deterministic extractor. If `found` is true you now have the XOR key and
    the decoded table. The C2 is a `domain` or `ipv4` entry with a `port`. In stock Mirai the first
    such entry is the C2 and the second is the scan-report receiver.
    Many forks keep no address in the table at all. If there is no such entry, call
@@ -39,7 +40,7 @@ than two or three calls. Report what you could not establish instead.
    it matches. That is enough; you do not need to find the XOR routine as well.
    If those fields are missing, `list_functions` with `sort: repeat` finds the same functions.
 4. Credentials: use `credential_strings` from `extract_config` as they are.
-5. Attack methods: report a method only with evidence you already have — a decoded string tied to
+5. Attack methods: report a method only with evidence you already have: a decoded string tied to
    it (for example `TSource Engine Query` means the Valve Source Engine flood). Do not go hunting
    through the code for attack functions. An empty list is better than a guess.
 6. Detection rule: write a YARA rule from bytes that really are in the file. The table is stored
@@ -56,6 +57,8 @@ than two or three calls. Report what you could not establish instead.
 - Otherwise the variant changed the cipher. Find the decoding routine yourself:
   `list_functions sort: xor`, `decompile` candidates, look for the key constant and the data it is
   applied to, then test your hypothesis with `try_decode`. A correct key gives readable strings.
+  Only strings decoded with a one-byte key can go in the report; with a longer key, describe the
+  cipher and leave the strings out.
 - If you see the constant `expand 32-byte k` it is ChaCha20; a 256-step swap loop is RC4. These
   cannot be decoded with the tools here. Report the algorithm you observed and state that the
   config could not be decrypted statically. Do not guess a C2.
