@@ -107,8 +107,9 @@ def _hex(n: int) -> str:
 
 
 def _addr(v) -> int:
+    """An address as hex, or as the decompiler's name for what is there (FUN_00401276, DAT_0044f550)."""
     try:
-        return int(v, 16) if isinstance(v, str) else int(v)
+        return int(re.sub(r"^(?:[A-Za-z]+_)+", "", v.strip()), 16) if isinstance(v, str) else int(v)
     except (TypeError, ValueError):
         raise ToolError(f"bad address: {v!r} (use hex like 0x8048f00)") from None
 
@@ -202,32 +203,36 @@ def t_ingest(a: dict, emit) -> dict:
     tmp = WORK / "in"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    if name.lower().endswith(".zip"):
-        emit({"code": "decrypt"})
-        ex = tmp / "x"
-        p = subprocess.run(["7z", "x", "-y", "-pinfected", f"-o{ex}", str(src)],
-                           capture_output=True, text=True, timeout=180)
-        files = [f for f in ex.rglob("*") if f.is_file() and not f.is_symlink()] if ex.exists() else []
-        if p.returncode != 0 or len(files) != 1:
-            raise ToolError("the archive could not be decrypted or does not hold exactly one file")
-        raw = files[0]
-    else:
-        raw = tmp / "raw"
-        shutil.copyfile(src, raw)
-    os.chmod(raw, 0o400)
+    try:
+        if name.lower().endswith(".zip"):
+            emit({"code": "decrypt"})
+            ex = tmp / "x"
+            p = subprocess.run(["7z", "x", "-y", "-pinfected", f"-o{ex}", str(src)],
+                               capture_output=True, text=True, timeout=180)
+            files = [f for f in ex.rglob("*") if f.is_file() and not f.is_symlink()] if ex.exists() else []
+            if p.returncode != 0 or len(files) != 1:
+                raise ToolError("the archive could not be decrypted or does not hold exactly one file")
+            raw = files[0]
+        else:
+            raw = tmp / "raw"
+            shutil.copyfile(src, raw)
+        os.chmod(raw, 0o400)
+        if raw.stat().st_size > intake.MAX_SAMPLE:
+            raise ToolError("sample is larger than 50 MB")
 
-    data = raw.read_bytes()
-    sha = hashlib.sha256(data).hexdigest()
-    out = CACHE / sha
-    if (out / "meta.json").exists():
-        return json.loads((out / "meta.json").read_text(encoding="utf-8"))
+        data = raw.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        out = CACHE / sha
+        if (out / "meta.json").exists():
+            return json.loads((out / "meta.json").read_text(encoding="utf-8"))
 
-    emit({"code": "identify"})
-    res = intake.unpack(raw, tmp)
-    out.mkdir(exist_ok=True)
-    (out / "sample.dat").write_bytes(_mask(res["path"].read_bytes()))
-    os.chmod(out / "sample.dat", 0o400)
-    shutil.rmtree(tmp, ignore_errors=True)
+        emit({"code": "identify"})
+        res = intake.unpack(raw, tmp)
+        out.mkdir(exist_ok=True)
+        (out / "sample.dat").write_bytes(_mask(res["path"].read_bytes()))
+        os.chmod(out / "sample.dat", 0o400)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)      # the clear copy never outlives the call
     elf = res["elf"]
     meta = {"sha256": sha, "name": name, "size": res["size"], "unpacked_size": res["unpacked_size"],
             "packer": res["packer"], "entropy": res["entropy"],
@@ -251,26 +256,29 @@ def t_analyze(a: dict, emit) -> dict:
             shutil.rmtree(p, ignore_errors=True)
             p.mkdir(parents=True)
         (WORK / "home").mkdir(exist_ok=True)
-        (clear / "sample.elf").write_bytes(_mask((d / "sample.dat").read_bytes()))   # noexec tmpfs only
-        cmd = [GHIDRA, str(proj), "perseus", "-import", str(clear / "sample.elf"),
-               "-scriptPath", "/app/ghidra_scripts", "-postScript", "DumpProgram.java", str(outd),
-               "-deleteProject", "-analysisTimeoutPerFile", "900"]
         log_path = WORK / "ghidra.log"
-        with open(log_path, "w") as log:
-            p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-            while p.poll() is None:
-                time.sleep(3)
-                emit({"code": "ghidra", "seconds": int(time.time() - t0)})
-                if time.time() - t0 > GHIDRA_TIMEOUT_S:
-                    p.kill()
-                    raise ToolError("Ghidra timed out")
-        shutil.rmtree(clear, ignore_errors=True)
-        if not (outd / "dump.json").exists():
-            tail = log_path.read_text(errors="replace")[-1500:]
-            raise ToolError(f"Ghidra could not analyse the sample:\n{tail}")
-        (d / "mem.dat").write_bytes(_mask((outd / "mem.bin").read_bytes()))
-        shutil.move(str(outd / "dump.json"), str(d / "dump.json"))
-        shutil.rmtree(outd, ignore_errors=True)
+        try:
+            (clear / "sample.elf").write_bytes(_mask((d / "sample.dat").read_bytes()))   # noexec tmpfs only
+            cmd = [GHIDRA, str(proj), "perseus", "-import", str(clear / "sample.elf"),
+                   "-scriptPath", "/app/ghidra_scripts", "-postScript", "DumpProgram.java", str(outd),
+                   "-deleteProject", "-analysisTimeoutPerFile", "900"]
+            with open(log_path, "w") as log:
+                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+                while p.poll() is None:
+                    time.sleep(3)
+                    emit({"code": "ghidra", "seconds": int(time.time() - t0)})
+                    if time.time() - t0 > GHIDRA_TIMEOUT_S:
+                        p.kill()
+                        p.wait()
+                        raise ToolError("Ghidra timed out")
+            if not (outd / "dump.json").exists():
+                tail = log_path.read_text(errors="replace")[-1500:]
+                raise ToolError(f"Ghidra could not analyse the sample:\n{tail}")
+            (d / "mem.dat").write_bytes(_mask((outd / "mem.bin").read_bytes()))
+            shutil.move(str(outd / "dump.json"), str(d / "dump.json"))
+        finally:                                    # the clear copy and Ghidra's project, however it ended
+            for p in (clear, proj, outd):
+                shutil.rmtree(p, ignore_errors=True)
     dump = _dump(a)
     return {"cached": cached, "seconds": round(time.time() - t0, 1), "arch": dump.arch,
             "functions": len(dump.funcs), "strings": len(dump.strings)}
@@ -370,8 +378,8 @@ def t_try_decode(a: dict, emit) -> dict:
         key = bytes.fromhex(str(a.get("key", "")).lower().removeprefix("0x"))
     except ValueError:
         key = b""
-    if not key:
-        raise ToolError("key must be hex, e.g. '22' or 'deadbeef'")
+    if not 1 <= len(key) <= 4:
+        raise ToolError("key must be 1 to 4 bytes of hex, e.g. '22' or 'deadbeef'")
     addr = _addr(a.get("addr"))
     data = d.read(addr, _int(a, "length", 64, 1, 512))
     dec = bytes(c ^ key[i % len(key)] for i, c in enumerate(data))
@@ -513,7 +521,14 @@ def t_inventory(a: dict, emit) -> dict:
 
 def t_known_functions(a: dict, emit) -> dict:
     d = _dump(a)
-    return {str(v): _addr(v) in d.funcs for v in a.get("addrs", [])}
+
+    def known(v) -> bool:
+        try:
+            return _addr(v) in d.funcs
+        except ToolError:
+            return False
+
+    return {str(v): known(v) for v in a.get("addrs") or []}
 
 
 TOOLS = {f.__name__[2:]: f for f in (
