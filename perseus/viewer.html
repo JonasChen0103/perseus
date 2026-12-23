@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perseus</title>
+<style>
+  /* A reverse engineer's bench instrument: true black, flat colour, square corners, DIN numerals.
+     Colour is functional and shared by the byte map, the code and the report:
+     orange = where the model is working, yellow = addresses and numbers, blue = text and symbols,
+     violet = high bytes and keywords, red = hostile indicators and failures, green = proven. */
+  :root {
+    --k: #000; --l1: #0c0c0c; --l2: #171717; --sel: #1e1e1e; --rule: #2a2a2a; --rule2: #3d3d3d;
+    --fg: #efefef; --fg2: #a6a6a6; --fg3: #6a6a6a;
+    --or: #ff7a1a; --ye: #ffd23f; --bl: #4da3ff; --vi: #b48cff; --rd: #ff5a52; --gr: #35d07f;
+    --din: Bahnschrift, "DIN Alternate", "Microsoft JhengHei UI", "PingFang TC", sans-serif;
+    --zh: "Microsoft JhengHei UI", "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif;
+    --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  html { font-size: 15px; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--k); color: var(--fg); font-family: var(--zh); line-height: 1.5; }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--or); outline-offset: 1px; }
+  ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: var(--rule); } ::-webkit-scrollbar-thumb:hover { background: var(--rule2); }
+  ::selection { background: #7a3a0c; color: #fff; }
+
+  /* ---- header: identity of the sample on the left, of the model on the right ---- */
+  #top { flex: none; display: flex; align-items: stretch; border-bottom: 1px solid var(--rule); }
+  .brand { display: flex; align-items: center; gap: .6rem; padding: 0 1.2rem 0 1rem; border-right: 1px solid var(--rule); }
+  .brand svg { width: 22px; height: 22px; } .arc { stroke: var(--rule2); } .arc.running { stroke: var(--or); } .arc.done { stroke: var(--gr); } .arc.failed { stroke: var(--rd); }
+  .brand b { font: 700 1.3rem/1 var(--din); font-stretch: 80%; letter-spacing: .14em; }
+  .brand i { font: 600 .72rem/1 var(--zh); font-style: normal; color: var(--or); border: 1px solid var(--or); padding: .18rem .35rem; }
+  .reads { display: flex; } .reads.right { margin-left: auto; }
+  .rd { padding: .5rem 1.1rem .55rem; border-left: 1px solid var(--rule); min-width: 0; } .reads:not(.right) .rd { border-left: 0; border-right: 1px solid var(--rule); }
+  .rd span { display: block; font-size: .7rem; color: var(--fg3); white-space: nowrap; }
+  .rd b { display: block; font: 500 1.02rem/1.35 var(--din); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 19rem; }
+  .rd b.hot { color: var(--or); font-weight: 600; } .rd b.ok { color: var(--gr); } .rd b.bad { color: var(--rd); }
+  .btn { border: 1px solid var(--rule2); background: var(--k); padding: .3rem .9rem; cursor: pointer; font-size: .9rem; }
+  .btn:hover:not(:disabled) { border-color: var(--fg2); } .btn:disabled { color: var(--fg3); cursor: default; }
+  .btn.go { background: var(--or); border-color: var(--or); color: #000; font-weight: 700; } .btn.go:hover:not(:disabled) { background: #ff9240; border-color: #ff9240; }
+  #new { border: 0; border-left: 1px solid var(--rule); padding: 0 1.3rem; }
+
+  /* ---- byte map: the sample itself, and where in it the model is reading ---- */
+  #map { flex: none; border-bottom: 1px solid var(--rule); }
+  #map h2 { margin: 0; height: 1.7rem; display: flex; align-items: center; padding: 0 .95rem; font: 600 .78rem var(--zh); color: var(--fg2); letter-spacing: .1em; }
+  .mapbox { position: relative; height: 88px; }
+  #mapc { display: block; width: 100%; height: 100%; }
+  #maphint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--fg3); font-size: .86rem; }
+  .legend { margin-left: auto; display: flex; gap: 1.1rem; font-size: .72rem; font-weight: 400; letter-spacing: 0; }
+  .legend i { display: inline-block; width: 9px; height: 9px; margin-right: .35rem; vertical-align: -1px; }
+
+  /* ---- three panes: what was done, what was seen, what was concluded ---- */
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 25rem minmax(0, 1fr) 31rem; }
+  .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--rule); } .pane:last-child { border-right: 0; }
+  .pane > h2 { flex: none; margin: 0; height: 2rem; display: flex; align-items: center; gap: .8rem; padding: 0 .95rem; border-bottom: 1px solid var(--rule); font: 600 .78rem var(--zh); color: var(--fg2); letter-spacing: .1em; }
+  .pane > h2 span { flex: none; white-space: nowrap; }
+  .pane > h2 code { font: .78rem var(--mono); color: var(--ye); letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pane > h2 button { margin-left: auto; border: 0; background: none; color: var(--or); cursor: pointer; font-size: .78rem; letter-spacing: 0; }
+  .body { flex: 1; min-height: 0; overflow: auto; }
+  .empty { padding: 1rem .95rem; color: var(--fg3); font-size: .9rem; max-width: 34em; }
+
+  #trace { list-style: none; margin: 0; padding: 0; }
+  #trace li { display: grid; grid-template-columns: 2.9rem 1.7rem minmax(0, 1fr); column-gap: .5rem; padding: .55rem .9rem .6rem .7rem; border-bottom: 1px solid var(--l2); border-left: 3px solid transparent; }
+  #trace li.pick { cursor: pointer; } #trace li.pick:hover { background: var(--l1); } #trace li.sel { background: var(--sel); border-left-color: var(--or); }
+  #trace .t { font: .8rem/1.6 var(--din); color: var(--fg3); font-variant-numeric: tabular-nums; }
+  #trace .n { font: 700 .86rem/1.5 var(--din); color: var(--or); }
+  #trace li.stage .n::before { content: ""; display: inline-block; width: 8px; height: 8px; background: var(--rule2); }
+  #trace li.stage.running .n::before { background: var(--or); animation: blink 1s steps(2, start) infinite; }
+  #trace li.stage.done .n::before { background: var(--gr); } #trace li.stage.failed .n::before { background: var(--rd); }
+  @keyframes blink { to { visibility: hidden; } }
+  #trace .head { font-weight: 600; overflow-wrap: anywhere; } #trace .head code { font: .78rem var(--mono); color: var(--ye); font-weight: 400; margin-left: .5rem; }
+  #trace .why { color: var(--fg2); font-size: .88rem; overflow-wrap: anywhere; }
+  #trace .out { font-size: .82rem; color: var(--fg3); overflow-wrap: anywhere; } #trace .out.ok { color: var(--fg2); } #trace .out.bad { color: var(--rd); } #trace .out.good { color: var(--gr); }
+  #trace li.note .n { color: var(--fg3); font-weight: 400; } #trace li.note .head { font-weight: 400; color: var(--fg2); font-size: .9rem; }
+  #trace li.fail .head { color: var(--rd); }
+
+  /* evidence */
+  .sec { padding: .7rem .95rem .2rem; font: 600 .74rem var(--zh); color: var(--fg3); letter-spacing: .1em; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1.2rem; padding: .7rem .95rem; font-size: .88rem; } .kv dt { color: var(--fg3); } .kv dd { margin: 0; font-family: var(--mono); font-size: .82rem; overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+  th { text-align: left; font: 600 .7rem var(--zh); color: var(--fg3); letter-spacing: .08em; padding: .35rem .95rem; border-bottom: 1px solid var(--rule); position: sticky; top: 0; background: var(--k); white-space: nowrap; }
+  td { padding: .3rem .95rem; border-bottom: 1px solid var(--l2); vertical-align: top; overflow-wrap: anywhere; }
+  td.m, .m { font-family: var(--mono); font-size: .8rem; } td.a { font-family: var(--mono); font-size: .8rem; color: var(--ye); white-space: nowrap; } td.d { color: var(--fg2); } td.r { text-align: right; font-family: var(--din); font-variant-numeric: tabular-nums; }
+  tr.net td.m { color: var(--rd); } tr.dim td { color: var(--fg3); } tr.act { cursor: pointer; } tr.act:hover td { background: var(--l1); }
+  .code { margin: 0; padding: .6rem 0 1.2rem; font: .8rem/1.55 var(--mono); counter-reset: ln; }
+  .code div { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); column-gap: .9rem; padding-right: .95rem; } .code div::before { counter-increment: ln; content: counter(ln); text-align: right; color: var(--rule2); user-select: none; }
+  .code div > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .c-com { color: var(--fg3); } .c-str { color: var(--gr); } .c-num { color: var(--ye); } .c-sym { color: var(--bl); } .c-kw { color: var(--vi); }
+  .hex { margin: 0; padding: .6rem .95rem 1rem; font: .8rem/1.6 var(--mono); white-space: pre; overflow-x: auto; }
+  .hex .ad { color: var(--ye); } .hex .z { color: var(--rule2); } .hex .p { color: var(--bl); } .hex .h { color: var(--vi); } .hex .as { color: var(--fg2); }
+  .raw { margin: 0; padding: .7rem .95rem; font: .8rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg2); }
+  .say { padding: .8rem .95rem; white-space: pre-wrap; overflow-wrap: anywhere; } .think { padding: 0 .95rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg3); font-size: .86rem; }
+  .yes { color: var(--gr); } .no { color: var(--rd); }
+  .launch { padding: .8rem .95rem .2rem; display: flex; gap: .5rem; max-width: 46rem; }
+  .launch input { flex: 1; min-width: 0; background: var(--k); border: 1px solid var(--rule2); padding: .35rem .6rem; font: .82rem var(--mono); } .launch input::placeholder { font-family: var(--zh); color: var(--fg3); }
+  select { background: var(--k); border: 1px solid var(--rule2); padding: .1rem .3rem; font-size: .78rem; letter-spacing: 0; } .sec select { margin-left: .9rem; }
+  #notice { padding: .2rem .95rem; color: var(--rd); font-size: .86rem; } #notice:empty { display: none; }
+
+  /* report */
+  #rep { padding-bottom: 2.5rem; }
+  .verdict { margin: 0; padding: 1rem .95rem .1rem; font: 700 1.75rem/1.25 var(--zh); } .verdict small { font: 400 .82rem var(--zh); color: var(--fg2); margin-left: .7rem; }
+  .summary { margin: 0; padding: .45rem .95rem .9rem; color: #d2d2d2; line-height: 1.75; }
+  .creds { padding: .3rem .95rem .5rem; font: .82rem/1.5 var(--mono); display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; } .creds s { color: var(--rd); }
+  .find { padding: .5rem .95rem .55rem; border-bottom: 1px solid var(--l2); } .find .top { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto; gap: .8rem; align-items: baseline; }
+  .find .role { color: var(--fg2); font-size: .82rem; } .find .val { font: 600 1.02rem var(--mono); color: var(--rd); overflow-wrap: anywhere; } .find .top > :last-child { font-size: .82rem; white-space: nowrap; }
+  .find.decoy .val { color: var(--fg3); text-decoration: line-through; } .find.method .val { font: 600 .95rem var(--zh); color: var(--fg); } .find.method .role { font: .78rem var(--mono); color: var(--ye); }
+  .find .why { margin: .2rem 0 0 5.4rem; color: var(--fg2); font-size: .84rem; overflow-wrap: anywhere; }
+  .line { padding: .3rem .95rem .6rem; font-size: .88rem; overflow-wrap: anywhere; } .plain { margin: 0; padding: .2rem .95rem .6rem 2.1rem; font-size: .88rem; color: #d2d2d2; } .plain li { margin: .15rem 0; }
+  .tally { margin: 1.2rem .95rem 0; padding-top: .8rem; border-top: 1px solid var(--rule); }
+  .tally b { font: 600 2rem/1 var(--din); font-variant-numeric: tabular-nums; } .tally b i { font-style: normal; color: var(--fg3); font-weight: 400; } .tally span { display: block; color: var(--fg2); font-size: .82rem; margin-top: .3rem; }
+  .cells { display: flex; gap: 2px; margin: .6rem 0 .1rem; } .cells i { flex: 1; height: 10px; background: var(--gr); max-width: 22px; } .cells i.no { background: var(--rd); }
+
+  @media (max-width: 1250px) { html, body { height: auto; } body { display: block; } #top { flex-wrap: wrap; } main { display: block; } .pane { border-right: 0; border-bottom: 1px solid var(--rule); } .body { overflow: visible; } .legend { display: none; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+
+<header id="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" role="img" aria-label="階段進度"><g transform="rotate(-90 12 12)" fill="none" stroke-width="3">
+      <circle class="arc" data-stage="fetch"  cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-.75"/>
+      <circle class="arc" data-stage="intake" cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-14.89"/>
+      <circle class="arc" data-stage="ghidra" cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-29.03"/>
+      <circle class="arc" data-stage="ai"     cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-43.17"/></g></svg>
+    <b>PERSEUS</b><i id="replay-tag" hidden>重播</i>
+  </div>
+  <div class="reads" id="facts"></div>
+  <div class="reads right">
+    <div class="rd"><span>模型</span><b class="hot" id="model">未設定</b></div>
+    <div class="rd"><span>運算位置</span><b id="endpoint">—</b></div>
+    <div class="rd"><span>每秒 token</span><b id="speed">—</b></div>
+    <div class="rd"><span>經過時間</span><b id="clock">—</b></div>
+    <div class="rd"><span>狀態</span><b id="status">待命</b></div>
+  </div>
+  <button class="btn" id="new" hidden>新分析</button>
+</header>
+
+<section id="map">
+  <h2>樣本的位元組分佈
+    <div class="legend" id="legend" hidden>
+      <span><i style="background:var(--bl)"></i>可列印文字</span><span><i style="background:#777"></i>其他低位元組</span><span><i style="background:var(--vi)"></i>高位元組</span>
+      <span><i style="background:var(--ye)"></i>加密設定表的位置</span><span><i style="background:var(--or)"></i>模型讀過和正在讀的位置</span>
+    </div>
+  </h2>
+  <div class="mapbox"><canvas id="mapc"></canvas><div id="maphint">開始分析後，這裡會畫出樣本的每個區段由哪種位元組組成，並標出模型正在讀的位置。</div></div>
+</section>
+
+<main>
+  <section class="pane"><h2>過程</h2><div class="body" id="trace-body"><p class="empty" id="trace-empty">還沒有開始分析。</p><ol id="trace"></ol></div></section>
+  <section class="pane"><h2><span id="ev-title">樣本</span><code id="ev-cmd"></code><button id="latest" hidden>回到最新一步</button></h2><div class="body" id="ev"></div></section>
+  <section class="pane"><h2>報告</h2><div class="body" id="rep"><p class="empty">模型交出報告後，每個數值都會標示有沒有通過自動驗證。通過的意思是：這個值逐字出現在工具的輸出裡，或規則實際命中了樣本。</p></div></section>
+</main>
+
+<script>
+"use strict";
+// Everything that comes from a sample or from the model is untrusted. It reaches the page only as
+// text nodes (el() uses textContent); nothing here ever assigns innerHTML.
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const tr = (cls, ...cells) => { const r = el("tr", cls); for (const [c, text] of cells) r.append(el("td", c, text)); return r; };
+const table = (heads, rows) => { const t = el("table"), h = el("tr"); for (const x of heads) h.append(el("th", null, x)); t.append(h, ...rows); return t; };
+const mmss = (s) => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const short = (s, a = 12, b = 8) => s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s;
+
+const STAGES = { fetch: "下載樣本", intake: "辨識與脫殼", ghidra: "反編譯", ai: "模型分析" };
+const TOOLS = { sample_info: "查看樣本資訊", extract_config: "抽取設定表", network_indicators: "找出網路位址", search_code: "搜尋反編譯碼", list_functions: "列出函式",
+  decompile: "反編譯函式", strings: "搜尋字串", xrefs: "查交互參照", read_bytes: "讀取位元組", try_decode: "嘗試解碼", check_rule: "測試偵測規則", submit_report: "提交報告" };
+const FAMILY = { "mirai": "Mirai 殭屍網路", "mirai-variant": "Mirai 的變種", "not-mirai": "不是 Mirai", "unknown": "無法判定家族" };
+const CONFIDENCE = { high: "把握高", medium: "把握中等", low: "把握低" };
+const STATUS = { verified: "通過驗證", unverified: "有未驗證項目", failed: "未完成", running: "進行中" };
+const KIND = { domain: "網域", ipv4: "IP", path: "路徑", text: "字串" };
+
+const S = { items: [], sel: -1, follow: true, map: null, table: null, live: false };
+let token = 0, clockBase = null, clockTimer = null, following = null, showingRun = false;
+
+/* ---------- byte map ---------- */
+function mapX(addr, w) {
+  if (!S.map) return null;
+  for (const b of S.map.blocks) if (addr >= b.start && addr < b.start + b.size) return (b.off + addr - b.start) / S.map.total * w;
+  return null;
+}
+function drawMap() {
+  const c = $("mapc"), w = c.clientWidth, h = c.clientHeight, dpr = window.devicePixelRatio || 1, m = S.map;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  $("maphint").hidden = !!m; $("legend").hidden = !m;
+  if (!m) return;
+  const css = getComputedStyle(document.documentElement), col = (n) => css.getPropertyValue(n).trim();
+  const top = 18, base = h - 16, barH = base - top, n = m.cells.length / 4, bw = w / n;
+  for (let i = 0; i < n; i++) {           // one stacked bar per slice: text, other low bytes, high bytes; zero stays black
+    let y = base;
+    for (const [k, colour] of [[1, col("--bl")], [2, "#777"], [3, col("--vi")]]) {
+      const v = parseInt(m.cells[i * 4 + k], 16) / 15 * barH;
+      if (v > 0) { g.fillStyle = colour; g.fillRect(i * bw, y - v, Math.max(bw, 1), v); y -= v; }
+    }
+  }
+  g.font = "11px Bahnschrift, sans-serif"; g.textBaseline = "alphabetic";
+  let lastLabel = -100;
+  for (const b of m.blocks) {             // block boundaries and names along the bottom
+    const x = b.off / m.total * w;
+    g.fillStyle = col("--rule2"); g.fillRect(Math.round(x), top, 1, base - top + 4);
+    if (x - lastLabel > 54) { g.fillStyle = col("--fg3"); g.fillText(b.name, x + 4, h - 3); lastLabel = x; }
+  }
+  if (S.table) {                          // where the encrypted table sits
+    const x1 = mapX(S.table[0], w), x2 = mapX(S.table[1], w);
+    if (x1 != null && x2 != null) { g.fillStyle = col("--ye"); g.fillRect(x1, top - 5, Math.max(x2 - x1, 3), 3); }
+  }
+  g.fillStyle = col("--or");
+  for (const it of S.items) {             // every address the model has looked at
+    const x = it.addr != null ? mapX(it.addr, w) : null;
+    if (x != null) g.fillRect(Math.round(x), base + 1, 2, 4);
+  }
+  const cur = S.items[S.sel];
+  if (cur && cur.addr != null) {          // the step on screen
+    const x = mapX(cur.addr, w);
+    if (x != null) {
+      g.fillRect(Math.round(x), 4, 2, base - 4);
+      const label = "0x" + cur.addr.toString(16); g.font = "600 12px Bahnschrift, sans-serif";
+      const tw = g.measureText(label).width, lx = x + tw + 12 > w ? x - tw - 6 : x + 6;
+      g.fillStyle = "#000"; g.fillRect(lx - 3, 2, tw + 6, 15); g.fillStyle = col("--or"); g.fillText(label, lx, 14);
+    }
+  }
+}
+window.addEventListener("resize", drawMap);
+
+/* ---------- trace ---------- */
+function stageRow(id) {
+  let li = document.querySelector('#trace li.stage[data-id="' + id + '"]');
+  if (!li) { li = el("li", "stage"); li.dataset.id = id; const b = el("div"); b.append(el("div", "head", STAGES[id] || id), el("div", "why")); li.append(el("span", "t"), el("span", "n"), b); $("trace").append(li); }
+  return li;
+}
+function addItem(item, t) {
+  const i = S.items.push(item) - 1, li = el("li", "pick " + item.kind), body = el("div");
+  item.li = li; item.body = body;
+  li.append(el("span", "t", mmss(t)), el("span", "n", item.kind === "step" ? String(S.items.filter((x) => x.kind === "step").length).padStart(2, "0") : ""), body);
+  li.onclick = () => { S.follow = i === S.items.length - 1; select(i); };
+  $("trace").append(li);
+  if (S.follow) { select(i); li.scrollIntoView({ block: "nearest" }); }
+  return item;
+}
+function digest(it) {
+  if (!it.done) return ["", "執行中"];
+  const r = it.json;
+  if (!it.ok) return ["bad", String(it.text || "").replace(/^ERROR:\s*/, "").slice(0, 120)];
+  if (!r) return ["ok", String(it.text || "").slice(0, 90)];
+  switch (it.name) {
+    case "sample_info": return ["ok", r.machine + " " + r.bits + " 位元，" + r.functions + " 個函式"];
+    case "extract_config": return r.found ? ["ok", "金鑰 " + r.key + "，" + r.entries.length + " 筆設定" + (r.credential_strings ? "，" + r.credential_strings.length + " 個帳密字串" : "")] : ["bad", r.plaintext ? "字串沒有加密，表不存在" : "找不到加密的設定表"];
+    case "network_indicators": return ["ok", r.plaintext_strings.length + " 個明文位址，" + r.ipv4_constants_in_code.length + " 個寫死的 IP"];
+    case "list_functions": return ["ok", "列出 " + r.functions.length + " 個，共 " + r.total + " 個函式"];
+    case "decompile": return ["ok", "函式 " + r.function + "，" + r.size + " 位元組" + (r.truncated ? "，只顯示前段" : "")];
+    case "strings": return ["ok", r.total + " 個字串符合"];
+    case "xrefs": return ["ok", ((r.referenced_by_functions || []).length + (r.called_by || []).length) + " 個函式引用它"];
+    case "search_code": return ["ok", r.matches.length + " 行符合"];
+    case "read_bytes": return ["ok", "讀了 " + r.length + " 位元組"];
+    case "try_decode": return ["ok", "可讀比例 " + Math.round(r.printable_ratio * 100) + "%，解出 " + r.decoded_strings.length + " 個字串"];
+    case "check_rule": return !r.compiles ? ["bad", "規則無法編譯"] : r.matches_sample && !r.false_positives.length ? ["good", "命中樣本，" + r.clean_files_checked + " 個乾淨檔案沒有誤判"] : ["bad", (r.matches_sample ? "命中樣本" : "沒有命中樣本") + "，誤判 " + r.false_positives.length + " 個"];
+    default: return ["ok", ""];
+  }
+}
+function paintItem(it) {
+  it.body.replaceChildren();
+  if (it.kind === "note") { it.body.append(el("div", "head", it.text.length > 150 ? it.text.slice(0, 150) + "…" : it.text)); return; }
+  const head = el("div", "head", TOOLS[it.name] || it.name), args = Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => String(v).slice(0, 34)).join(" ");
+  if (args && it.name !== "submit_report") head.append(el("code", null, args));
+  it.body.append(head);
+  if (it.why) it.body.append(el("div", "why", it.why));
+  if (it.verify) { const bad = it.verify.checks.filter((c) => !c.ok).length; it.body.append(el("div", "out " + (bad ? "bad" : "good"), "自動驗證第 " + it.verify.attempt + " 次：" + (bad ? "退回 " + bad + " 項，共 " + it.verify.checks.length + " 項" : it.verify.checks.length + " 項全部通過"))); }
+  else if (it.name !== "submit_report") { const [cls, text] = digest(it); if (text) it.body.append(el("div", "out " + cls, text)); }
+  it.li.classList.toggle("fail", !!it.done && !it.ok && !it.verify);
+}
+function select(i) {
+  if (S.sel >= 0 && S.items[S.sel]) S.items[S.sel].li.classList.remove("sel");
+  S.sel = i; if (S.items[i]) S.items[i].li.classList.add("sel");
+  $("latest").hidden = S.follow || !S.live;
+  renderEvidence(); drawMap();
+}
+$("latest").onclick = () => { S.follow = true; select(S.items.length - 1); S.items[S.sel].li.scrollIntoView({ block: "nearest" }); };
+
+/* ---------- evidence: what a tool actually returned ---------- */
+const C_TOKEN = /(\/\*.*?\*\/|\/\/.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\b(0x[0-9a-fA-F]+|\d+)\b|\b((?:FUN|DAT|PTR|LAB|SUB|UNK|thunk|s)_[0-9A-Za-z_]+)\b|\b(if|else|while|do|for|return|switch|case|break|continue|goto|default|void|int|uint|char|uchar|short|ushort|long|ulong|longlong|ulonglong|byte|bool|undefined\d?|code|float|double|struct|sizeof|true|false)\b/g;
+const Y_TOKEN = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b(0x[0-9a-fA-F]+|\d+)\b|(\$\w*)|\b(rule|meta|strings|condition|and|or|not|any|all|of|them|uint8|uint16|uint32|filesize|at|in|ascii|wide|nocase|import)\b/g;
+const CLASSES = [null, "c-com", "c-str", "c-num", "c-sym", "c-kw"];
+function codeBlock(text, token) {
+  const pre = el("div", "code");
+  for (const line of String(text).replace(/\n+$/, "").split("\n")) {
+    const div = el("div"), text = el("span"); let last = 0; token.lastIndex = 0;
+    for (let m; (m = token.exec(line));) {
+      if (m.index > last) text.append(line.slice(last, m.index));
+      text.append(el("span", CLASSES[m.findIndex((x, k) => k > 0 && x != null)], m[0])); last = m.index + m[0].length;
+      if (!m[0].length) token.lastIndex++;
+    }
+    text.append(line.slice(last) || (last ? "" : " ")); div.append(text); pre.append(div);
+  }
+  return pre;
+}
+function hexBlock(lines) {
+  const pre = el("div", "hex");
+  for (const line of lines) {
+    const m = /^([0-9a-f]+)\s\s(.*?)\s\s+\|(.*)\|$/.exec(line);
+    if (!m) { pre.append(line + "\n"); continue; }
+    pre.append(el("span", "ad", m[1]), "  ");
+    for (const b of m[2].split(" ")) { const v = parseInt(b, 16); pre.append(el("span", v === 0 ? "z" : v >= 0x80 ? "h" : v >= 32 && v < 127 ? "p" : null, b), " "); }
+    pre.append(" ".repeat(Math.max(0, (16 - m[2].split(" ").length) * 3)), " ", el("span", "as", m[3]), "\n");
+  }
+  return pre;
+}
+const kv = (pairs) => { const d = el("dl", "kv"); for (const [k, v] of pairs) if (v != null && v !== "") d.append(el("dt", null, k), el("dd", null, String(v))); return d; };
+const jump = (addr) => { const i = S.items.findIndex((x) => x.name === "decompile" && x.json && x.json.function === addr); return i >= 0 ? () => { S.follow = false; select(i); } : null; };
+
+function renderEvidence() {
+  const ev = $("ev"), it = S.items[S.sel];
+  if (!it) return;
+  ev.replaceChildren(); ev.scrollTop = 0;
+  if (it.kind === "note") { $("ev-title").textContent = "模型的說明"; $("ev-cmd").textContent = ""; ev.append(el("div", "say", it.text)); if (it.thinking) ev.append(el("div", "sec", "推理過程（節錄）"), el("div", "think", it.thinking)); return; }
+  $("ev-title").textContent = "證據"; $("ev-cmd").textContent = it.name + (it.name === "submit_report" ? "" : " " + Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => k + "=" + String(v).slice(0, 40)).join(" "));
+  const r = it.json;
+  if (it.name === "submit_report" && it.verify) {
+    ev.append(table(["驗證", "類別", "值", "原因"], it.verify.checks.map((c) => tr(null, [c.ok ? "yes" : "no", c.ok ? "通過" : "退回"], ["d", c.kind], ["m", c.value], ["d", c.why]))));
+  } else if (!it.done) { ev.append(el("p", "empty", "工具執行中。"));
+  } else if (!it.ok || !r) { ev.append(el("div", "raw", it.text || ""));
+  } else if (it.name === "decompile") {
+    ev.append(kv([["函式", r.function], ["大小", r.size + " 位元組"], ["被誰呼叫", (r.callers || []).join("  ")], ["呼叫了", (r.callees || []).join("  ")]]), codeBlock(r.code, C_TOKEN));
+  } else if (it.name === "read_bytes") { ev.append(hexBlock(r.hexdump));
+  } else if (it.name === "try_decode") {
+    ev.append(kv([["金鑰", r.key], ["可讀比例", Math.round(r.printable_ratio * 100) + "%"]]));
+    if (r.decoded_strings.length) ev.append(el("div", "sec", "解出的字串"), table(["#", "字串"], r.decoded_strings.map((s, i) => tr(null, ["r", String(i + 1)], ["m", s]))));
+    ev.append(el("div", "sec", "解碼後的位元組"), hexBlock(r.hexdump));
+  } else if (it.name === "extract_config") {
+    if (!r.found) { ev.append(kv([["結果", r.plaintext ? "字串沒有加密" : "找不到"], ["說明", r.reason], ["看到的字串", (r.markers || []).join("  ")]])); return; }
+    ev.append(kv([["演算法", r.algorithm], ["金鑰", r.key], ["填表的函式", r.table_init_function], ["登記帳密的函式", (r.credential_functions || []).join("  ")], ["備註", r.note]]));
+    ev.append(el("div", "sec", "解出的設定，共 " + r.entries.length + " 筆"), table(["位址", "種類", "內容", "埠"], r.entries.map((e) => tr(e.kind === "domain" || e.kind === "ipv4" ? "net" : null, ["a", e.addr], ["d", KIND[e.kind] || e.kind], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
+    if ((r.credential_strings || []).length) ev.append(el("div", "sec", "帳號與密碼字串，共 " + r.credential_strings.length + " 個"), table(["位址", "內容"], r.credential_strings.map((e) => tr(null, ["a", e.addr], ["m", e.text]))));
+    if ((r.other_decoded_strings || []).length) ev.append(el("div", "sec", "其他解得出來的片段，多半是巧合"), table(["位址", "內容"], r.other_decoded_strings.map((e) => tr("dim", ["a", e.addr], ["m", e.text]))));
+  } else if (it.name === "network_indicators") {
+    ev.append(el("div", "sec", "明文的位址字串"), table(["位址", "內容", "使用它的函式"], r.plaintext_strings.map((e) => tr("net", ["a", e.addr], ["m", e.value], ["a", e.used_by.join("  ")]))));
+    ev.append(el("div", "sec", "寫死在程式碼裡的 IPv4"), table(["IP", "常數", "函式", "程式碼", ""], r.ipv4_constants_in_code.map((e) => tr(e.note ? "dim" : "net", ["m", e.ip], ["a", e.constant], ["a", e.function], ["m", e.line], ["d", e.note ? "公用 DNS" : ""]))));
+  } else if (it.name === "list_functions") {
+    ev.append(table(["位址", "大小", "被呼叫", "呼叫", "特徵"], r.functions.map((f) => { const row = tr(null, ["a", f.addr], ["r", String(f.size)], ["r", String(f.callers)], ["r", String(f.callees)], ["d", [f.xor_loop ? "有 XOR 迴圈" : "", f.calls_same_function ? "重複呼叫 " + f.calls_same_function : ""].filter(Boolean).join("，")]); const go = jump(f.addr); if (go) { row.classList.add("act"); row.onclick = go; } return row; })));
+  } else if (it.name === "strings") {
+    ev.append(table(["位址", "內容", "使用它的函式"], r.strings.map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", e.used_by.join("  ")]))));
+  } else if (it.name === "search_code") {
+    ev.append(table(["函式", "程式碼"], r.matches.map((e) => tr(null, ["a", e.function], ["m", e.line]))));
+  } else if (it.name === "xrefs") {
+    ev.append(kv([["位址", r.addr], ["引用它的函式", (r.referenced_by_functions || []).join("  ") || "沒有"], ["呼叫它的函式", r.called_by ? r.called_by.join("  ") || "沒有" : null]]));
+  } else if (it.name === "check_rule") {
+    ev.append(kv([["編譯", r.compiles ? "成功" : "失敗：" + (r.error || "")], ["命中樣本", r.compiles ? (r.matches_sample ? "是" : "否") : null], ["比對的乾淨檔案", r.clean_files_checked], ["誤判", r.compiles ? (r.false_positives.length ? r.false_positives.join("  ") : "0") : null]]));
+    ev.append(el("div", "sec", "規則"), codeBlock((it.args || {}).rule || "", Y_TOKEN));
+  } else if (it.name === "sample_info") {
+    ev.append(kv([["SHA256", r.sha256], ["處理器", r.machine + " " + r.bits + " 位元，" + (r.endian === "big" ? "大端序" : "小端序")], ["加殼", r.packer], ["大小", r.size + " 位元組"], ["函式", r.functions], ["字串", r.strings]]));
+    ev.append(el("div", "sec", "記憶體區段"), table(["名稱", "起點", "大小", "權限"], (r.memory_blocks || []).map((b) => tr(null, ["m", b.name], ["a", b.start], ["r", String(b.size)], ["m", b.perm]))));
+  } else ev.append(el("div", "raw", JSON.stringify(r, null, 1)));
+}
+
+/* ---------- report ---------- */
+function renderReport(r, v) {
+  const checks = new Map((v.checks || []).map((c) => [c.kind + "|" + c.value, c])), look = (kind, value) => checks.get(kind + "|" + String(value).slice(0, 200));
+  const mark = (c) => c && c.ok ? ["yes", "已驗證"] : ["no", "未驗證" + (c && c.why ? "：" + c.why : "")];
+  const root = $("rep"); root.replaceChildren();
+  const verdict = el("p", "verdict", FAMILY[r.family] || "無法判定家族"); if (CONFIDENCE[r.confidence]) verdict.append(el("small", null, CONFIDENCE[r.confidence]));
+  root.append(verdict, el("p", "summary", r.summary_zh || ""));
+  const finding = (label, value, cls, m, why) => { const d = el("div", "find " + cls), top = el("div", "top"); top.append(el("span", "role", label), el("span", "val", value), el("span", m[0], m[1])); d.append(top); if (why) d.append(el("div", "why", why)); return d; };
+  const nets = [];
+  for (const [label, kind, key] of [["C2", "C2", "c2"], ["回報位址", "回報位址", "scan_receiver"], ["誘餌", "誘餌位址", "decoy_addresses"]])
+    for (const ep of r[key] || []) { const shown = ep.port ? ep.address + ":" + ep.port : ep.address; nets.push(finding(label, shown, key === "decoy_addresses" ? "decoy" : "net", mark(look(kind, shown)), ep.evidence)); }
+  if (nets.length) root.append(el("div", "sec", "網路指標"), ...nets);
+  if (r.encryption) root.append(el("div", "sec", "設定的加密方式"), el("div", "line m", r.encryption));
+  for (const [title, kind, key] of [["內建的帳號與密碼字串", "帳密字串", "credential_strings"], ["其他解出的字串", "字串", "notable_strings"]]) {
+    const list = r[key] || []; if (!list.length) continue;
+    const box = el("div", "creds"); let bad = 0;
+    for (const s of list) { const c = look(kind, s); if (c && c.ok) box.append(el("span", null, s)); else { bad++; box.append(el("s", null, s)); } }
+    root.append(el("div", "sec", title + "，" + (bad ? list.length + " 個裡有 " + bad + " 個未驗證（劃掉的）" : list.length + " 個全部已驗證")), box);
+  }
+  if ((r.attack_methods || []).length) root.append(el("div", "sec", "攻擊方式"), ...r.attack_methods.map((m) => finding(m.function || "", m.name, "method", m.function ? mark(look("函式位址", m.function)) : ["", ""], m.evidence)));
+  if ((r.differences_from_stock_mirai || []).length) { const ul = el("ul", "plain"); for (const d of r.differences_from_stock_mirai) ul.append(el("li", null, d)); root.append(el("div", "sec", "和原版 Mirai 的差異"), ul); }
+  if (r.yara_rule) { const c = (v.checks || []).find((x) => x.kind === "偵測規則"); root.append(el("div", "sec", "偵測規則"), el("div", "line " + (c && c.ok ? "yes" : "no"), c && c.ok ? c.value : "未通過：" + ((c && c.why) || "沒有測試")), codeBlock(r.yara_rule, Y_TOKEN)); }
+  const all = v.checks || [], passed = all.filter((c) => c.ok).length, tally = el("div", "tally"), big = el("b", null, String(passed)), cells = el("div", "cells");
+  big.append(el("i", null, " / " + all.length)); for (const c of all) cells.append(el("i", c.ok ? null : "no"));
+  tally.append(big, cells, el("span", null, "項通過自動驗證。每一格是一項檢查：數值必須逐字出現在工具輸出裡，規則必須實際命中樣本。"));
+  root.append(tally);
+}
+function renderFallback(cfg) {
+  const root = $("rep"); root.replaceChildren(el("p", "verdict", "模型沒有交出報告"), el("p", "summary", "以下是確定性工具單獨解出的結果，沒有經過模型判讀。"));
+  if (cfg && cfg.found) root.append(kv([["演算法", cfg.algorithm], ["金鑰", cfg.key]]), table(["位址", "種類", "內容", "埠"], cfg.entries.map((e) => tr(e.kind === "domain" || e.kind === "ipv4" ? "net" : null, ["a", e.addr], ["d", KIND[e.kind] || e.kind], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
+  else root.append(el("div", "line", (cfg && cfg.reason) || "沒有找到設定表"));
+}
+
+/* ---------- events ---------- */
+function setStatus(text, cls) { $("status").textContent = text; $("status").className = cls || ""; }
+function fact(label, value) { const d = el("div", "rd"); d.append(el("span", null, label), el("b", null, value)); $("facts").append(d); }
+
+function apply(ev) {
+  if (ev.type === "meta") {
+    showingRun = true; $("model").textContent = ev.model; $("endpoint").textContent = ev.endpoint;
+    if (ev.source !== "sha256") document.querySelector('.arc[data-stage="fetch"]').setAttribute("class", "arc done");
+  } else if (ev.type === "stage") {
+    const li = stageRow(ev.id); li.className = "stage " + ev.status;
+    if (ev.status === "running") li.querySelector(".t").textContent = mmss(ev.t);
+    if (ev.detail || ev.status !== "running") li.querySelector(".why").textContent = ev.detail || "";
+    const arc = document.querySelector('.arc[data-stage="' + ev.id + '"]'); if (arc) arc.setAttribute("class", "arc " + ev.status);
+    if (ev.status === "running") setStatus(STAGES[ev.id] || ev.id);
+    $("trace-empty").hidden = true;
+  } else if (ev.type === "progress") { stageRow(ev.id).querySelector(".why").textContent = ev.text.replace(/^Ghidra is analysing and decompiling \((\d+)s\)$/, "Ghidra 分析與反編譯中，$1 秒");
+  } else if (ev.type === "sample") {
+    fact("樣本", short(ev.name)); fact("處理器", ev.machine + " " + ev.bits + (ev.endian === "big" ? " BE" : " LE"));
+    fact("加殼", ev.packer === "none" ? "無" : ev.packer.startsWith("UPX (") ? "UPX，已修復並解開" : ev.packer + "，已解開");
+    fact("大小", ev.unpacked_size.toLocaleString() + " B");
+  } else if (ev.type === "bytemap") { S.map = ev; if (ev.functions) fact("函式", String(ev.functions)); drawMap();
+  } else if (ev.type === "say") {
+    if (ev.tok_s) $("speed").textContent = String(Math.round(ev.tok_s));
+    if (ev.text && ev.text.trim()) paintItem(addItem({ kind: "note", text: ev.text.trim(), thinking: ev.thinking || "" }, ev.t));
+  } else if (ev.type === "tool_call") {
+    const addr = ev.args && /^0x[0-9a-f]+$/i.test(String(ev.args.addr)) ? parseInt(ev.args.addr, 16) : null;
+    paintItem(addItem({ kind: "step", name: ev.name, args: ev.args, why: ev.why, addr, done: false }, ev.t));
+  } else if (ev.type === "tool_result") {
+    const it = S.items.findLast((x) => x.kind === "step" && x.name === ev.name && !x.done); if (!it) return;
+    it.done = true; it.ok = ev.ok; it.text = ev.text;
+    try { it.json = ev.ok ? JSON.parse(ev.text) : null; } catch (e) { it.json = null; }      // older runs stored a truncated result
+    if (it.name === "extract_config" && it.json && it.json.found && it.json.entries.length) { const a = it.json.entries.map((e) => parseInt(e.addr, 16)); S.table = [Math.min(...a), Math.max(...a) + 16]; }
+    if (it.name === "decompile" && it.json && it.addr == null) it.addr = parseInt(it.json.function, 16);
+    paintItem(it); if (S.items[S.sel] === it) renderEvidence(); drawMap();
+  } else if (ev.type === "verify") {
+    const it = S.items.findLast((x) => x.name === "submit_report"); if (!it) return;
+    it.verify = ev; it.done = true; it.ok = ev.ok; paintItem(it); if (S.items[S.sel] === it) renderEvidence();
+  } else if (ev.type === "report") { renderReport(ev.report, ev.verification);
+  } else if (ev.type === "fallback") { renderFallback(ev.config);
+  } else if (ev.type === "error") { const it = addItem({ kind: "note", text: "分析中止：" + ev.text, thinking: "" }, ev.t); paintItem(it); it.li.classList.add("fail");
+  } else if (ev.type === "done") {
+    S.live = false; clearInterval(clockTimer); $("new").hidden = false; $("latest").hidden = true;
+    if (ev.status === "verified") setStatus("通過驗證", "ok"); else if (ev.status === "unverified") setStatus("有未驗證項目", "bad"); else setStatus("未完成", "bad");
+  }
+}
+
+function clear() {
+  token++; S.items = []; S.sel = -1; S.follow = true; S.map = null; S.table = null; S.live = false;
+  clearInterval(clockTimer); clockBase = null;
+  $("trace").replaceChildren(); $("facts").replaceChildren(); $("ev").replaceChildren(); $("ev-cmd").textContent = ""; $("latest").hidden = true;
+  $("rep").replaceChildren(el("p", "empty", "模型交出報告後，每個數值都會標示有沒有通過自動驗證。通過的意思是：這個值逐字出現在工具的輸出裡，或規則實際命中了樣本。"));
+  document.querySelectorAll(".arc").forEach((a) => a.setAttribute("class", "arc"));
+  $("speed").textContent = "—"; $("clock").textContent = "—"; $("replay-tag").hidden = true; $("notice") && ($("notice").textContent = "");
+  drawMap(); return token;
+}
+
+/* ---------- start page: samples and past runs, as tables ---------- */
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Perseus": "1" }, body: JSON.stringify(body) } : {});
+  const data = await r.json(); if (!r.ok) throw new Error(data.error || "請求失敗"); return data;
+}
+const when = (id) => /^\d{8}-\d{6}/.test(id) ? id.slice(4, 6) + "/" + id.slice(6, 8) + " " + id.slice(9, 11) + ":" + id.slice(11, 13) : id;
+let homeState = null, rate = 4;
+
+function renderHome(s) {
+  homeState = s; const ev = $("ev"); ev.replaceChildren(); $("ev-title").textContent = "樣本"; $("ev-cmd").textContent = "";
+  const box = el("div", "launch"), input = el("input"), go = el("button", "btn", "下載並分析");
+  input.type = "text"; input.maxLength = 64; input.spellcheck = false; input.placeholder = s.abuse_key ? "貼上 MalwareBazaar 的 SHA256，64 個字元" : "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY";
+  go.disabled = !!s.active || !s.abuse_key;
+  go.onclick = () => { const v = input.value.trim().toLowerCase(); if (!/^[0-9a-f]{64}$/.test(v)) { $("notice").textContent = "SHA256 應該是 64 個十六進位字元。"; return; } start("sha256", v); };
+  box.append(input, go); const notice = el("div"); notice.id = "notice"; ev.append(box, notice);
+  if (s.runs.length) {
+    const head = el("div", "sec", "過去的分析，點一列重播"), sel = el("select");
+    for (const [v, t] of [[1, "原速"], [4, "4 倍速"], [16, "16 倍速"]]) { const o = el("option", null, t); o.value = v; sel.append(o); }
+    sel.value = String(rate); sel.onchange = () => { rate = Number(sel.value); }; head.append(sel);
+    ev.append(head, table(["時間", "樣本", "模型", "步數", "耗時", "結果"], s.runs.slice(0, 10).map((r) => { const row = tr("act", ["a", when(r.id)], ["m", short(r.sample || "", 22, 8)], ["d", r.model], ["r", String(r.steps)], ["r", mmss(r.seconds)], [r.status === "verified" ? "yes" : r.status === "running" ? "d" : "no", STATUS[r.status] || r.status]); row.onclick = () => replay(r.id).catch((e) => { $("notice").textContent = "無法重播：" + e.message; }); return row; })));
+  }
+  ev.append(el("div", "sec", "隔離區裡的樣本，共 " + s.samples.length + " 個，點一列開始分析"));
+  ev.append(s.samples.length ? table(["樣本", "處理器", "加殼", "大小", "反編譯"], s.samples.map((x) => {
+    const row = tr("act", ["m", short(x.name, 24, 10)], ["d", x.machine ? x.machine + " " + x.bits + (x.endian === "big" ? " BE" : " LE") : ""], ["d", x.packer == null ? "" : x.packer === "none" ? "無" : x.packer.startsWith("UPX (") ? "UPX，header 被改過" : x.packer], ["r", x.size ? x.size.toLocaleString() : ""], [x.analysed ? "yes" : "d", x.analysed ? "已完成" : x.machine ? "尚未" : ""]);
+    row.onclick = () => { if (!s.active) start("inbox", x.name); }; return row; })) : el("p", "empty", "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。"));
+}
+async function refresh() {
+  let s; try { s = await api("/api/state"); } catch (e) { $("ev").replaceChildren(el("p", "empty", "連不上 Perseus 後端：" + e.message)); return; }
+  if (!showingRun) { $("model").textContent = s.model || "未設定"; $("endpoint").textContent = s.endpoint || "—"; renderHome(s); }
+  if (s.active && following !== s.active) follow(s.active);
+}
+function home() { clear(); following = null; showingRun = false; $("new").hidden = true; $("trace-empty").hidden = false; setStatus("待命"); refresh(); }
+
+async function follow(run) {
+  const mine = clear(); following = run; showingRun = true; S.live = true; $("trace-empty").hidden = true; setStatus("準備中"); let cursor = 0;
+  clockTimer = setInterval(() => { if (clockBase != null) $("clock").textContent = mmss((performance.now() - clockBase) / 1000); }, 500);
+  for (;;) {
+    let batch; try { batch = (await api("/api/events?run=" + encodeURIComponent(run) + "&since=" + cursor)).events; } catch (e) { batch = []; }
+    if (mine !== token) return;
+    for (const ev of batch) { if (clockBase == null) clockBase = performance.now() - ev.t * 1000; apply(ev); }
+    cursor += batch.length; if (batch.some((ev) => ev.type === "done")) break;
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  following = null;
+}
+async function replay(run) {
+  const { events } = await api("/api/events?run=" + encodeURIComponent(run) + "&since=0");
+  const mine = clear(); following = null; showingRun = true; S.live = true; $("trace-empty").hidden = true; $("replay-tag").hidden = false; $("new").hidden = false; setStatus("準備中");
+  let prev = 0;
+  for (const ev of events) {
+    await new Promise((r) => setTimeout(r, Math.min((ev.t - prev) * 1000 / rate, 1200)));
+    if (mine !== token) return;
+    prev = ev.t; $("clock").textContent = mmss(ev.t); apply(ev);
+  }
+}
+async function start(source, value) { try { follow((await api("/api/run", { source, value })).run); } catch (e) { $("notice").textContent = "無法開始：" + e.message; } }
+
+$("new").onclick = home;
+drawMap(); refresh(); setInterval(() => { if (!showingRun) refresh(); }, 5000);
+// A link like /?replay=<run id>&rate=16 opens straight into a recorded run.
+const wanted = new URLSearchParams(location.search);
+if (wanted.get("replay")) { rate = Number(wanted.get("rate")) || 4; replay(wanted.get("replay")).catch((e) => { $("ev").replaceChildren(el("p", "empty", "無法重播：" + e.message)); }); }
+</script>
+</body>
+</html>

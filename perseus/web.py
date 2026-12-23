@@ -1,0 +1,172 @@
+"""Viewer backend. Standard library only; docker-compose publishes it on 127.0.0.1:8765.
+
+GET  /                      the viewer
+GET  /api/state             model, inbox files, past runs, the active run
+GET  /api/events?run=&since= events of one run from index `since`
+POST /api/run               {"source": "inbox"|"sha256", "value": ...}  starts a run
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import client, llm, pipeline
+
+PORT = 8765
+VIEWER = Path(__file__).with_name("viewer.html")
+INBOX = Path("/inbox")
+ALLOWED_HOSTS = {"localhost", "127.0.0.1"}   # Host header check; blocks DNS rebinding
+_RUN_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_HASH_NAME = re.compile(r"[0-9a-f]{64}\.zip")
+
+_lock = threading.Lock()
+_active: str | None = None
+
+
+def _events(run_id: str, since: int = 0) -> list[dict]:
+    path = pipeline.RUNS / run_id / "events.jsonl"
+    if not _RUN_ID.fullmatch(run_id) or not path.is_file():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    out = []
+    for line in lines[since:]:
+        try:
+            out.append(json.loads(line))
+        except ValueError:      # a line still being written
+            break
+    return out
+
+
+def _runs() -> list[dict]:
+    runs = []
+    for d in sorted((p for p in pipeline.RUNS.iterdir() if p.is_dir()), reverse=True)[:40]:
+        evs = _events(d.name)
+        if not evs:
+            continue
+        meta = next((e for e in evs if e["type"] == "meta"), {})
+        sample = next((e for e in evs if e["type"] == "sample"), {})
+        done = evs[-1] if evs[-1]["type"] == "done" else None
+        runs.append({"id": d.name, "sample": sample.get("name") or meta.get("sample", ""),
+                     "sha256": sample.get("sha256", ""), "model": meta.get("model", ""),
+                     "status": done["status"] if done else "running",
+                     "steps": sum(e["type"] == "tool_call" for e in evs), "seconds": evs[-1]["t"]})
+    return runs
+
+
+_known: dict[str, dict] = {}
+
+
+def _samples() -> list[dict]:
+    """Inbox files with whatever intake already learned about them, named files before bare hashes."""
+    try:    # short timeout: the worker answers one request at a time and may be busy in Ghidra
+        _known.update({m["name"]: m for m in client.call("inventory", timeout=2)["samples"]})
+    except client.WorkerError:
+        pass
+    names = sorted((p.name for p in INBOX.iterdir() if p.is_file() and not p.name.endswith(".part")),
+                   key=lambda n: (bool(_HASH_NAME.fullmatch(n)), n))
+    return [{"name": n, **_known.get(n, {})} for n in names]
+
+
+def _state() -> dict:
+    try:
+        cfg = llm.config()
+        model, endpoint = cfg["model"], cfg["host"]
+    except llm.LLMError as e:
+        model, endpoint = "", str(e)
+    return {"model": model, "endpoint": endpoint, "abuse_key": bool(os.environ.get("ABUSE_CH_AUTH_KEY")),
+            "samples": _samples(), "runs": _runs(), "active": _active}
+
+
+def _start(source: str, value: str) -> str:
+    global _active
+    if source not in ("inbox", "sha256"):
+        raise ValueError("bad source")
+    if source == "inbox" and not (value and "/" not in value and "\\" not in value and (INBOX / value).is_file()):
+        raise ValueError("no such file in the inbox")
+    if not _lock.acquire(blocking=False):
+        raise RuntimeError("another analysis is still running")
+    run_id = pipeline.new_run_id()
+    _active = run_id
+
+    def work() -> None:
+        global _active
+        try:
+            pipeline.run(run_id, source, value)
+        finally:
+            _active = None
+            _lock.release()
+
+    threading.Thread(target=work, daemon=True).start()
+    return run_id
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "perseus"
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                         "img-src 'self' data:; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _host_ok(self) -> bool:
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] in ALLOWED_HOSTS:
+            return True
+        self._json({"error": "bad host"}, 403)
+        return False
+
+    def do_GET(self) -> None:
+        if not self._host_ok():
+            return
+        url = urlparse(self.path)
+        if url.path == "/":
+            self._send(200, VIEWER.read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/api/state":
+            self._json(_state())
+        elif url.path == "/api/events":
+            q = parse_qs(url.query)
+            try:
+                since = max(int(q.get("since", ["0"])[0]), 0)
+            except ValueError:
+                since = 0
+            self._json({"events": _events(q.get("run", [""])[0], since)})
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_POST(self) -> None:
+        if not self._host_ok():
+            return
+        # A custom header cannot be sent cross-site without a CORS preflight, which we never answer.
+        if self.path != "/api/run" or self.headers.get("X-Perseus") != "1":
+            self._json({"error": "not found"}, 404)
+            return
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)))
+            self._json({"run": _start(str(body.get("source", "")), str(body.get("value", "")).strip())})
+        except RuntimeError as e:
+            self._json({"error": str(e)}, 409)
+        except (ValueError, TypeError) as e:
+            self._json({"error": str(e) or "bad request"}, 400)
+
+
+if __name__ == "__main__":
+    pipeline.RUNS.mkdir(parents=True, exist_ok=True)
+    print(f"perseus viewer on http://127.0.0.1:{PORT}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
