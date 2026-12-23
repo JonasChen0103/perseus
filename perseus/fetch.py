@@ -9,7 +9,7 @@ import json
 import os
 import re
 from pathlib import Path
-from urllib.error import URLError
+from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -32,8 +32,8 @@ def _post(fields: dict) -> bytes:
     try:
         with urlopen(req, timeout=120) as r:
             return r.read(MAX_ZIP + 1)
-    except URLError as e:
-        raise FetchError(f"MalwareBazaar request failed: {e}") from e
+    except (OSError, HTTPException) as e:       # URLError and timeouts are both OSError
+        raise FetchError(f"MalwareBazaar request failed: {type(e).__name__}: {e}") from e
 
 
 def download(sha256: str) -> str:
