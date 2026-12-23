@@ -1,0 +1,15 @@
+# Malware samples and anything derived from them never go into git.
+samples/
+work/
+results/
+# Event logs hold decompiled code and extracted indicators from real samples.
+runs/
+*.zip
+
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
