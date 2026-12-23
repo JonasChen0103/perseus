@@ -244,9 +244,8 @@ The container images install Ghidra (Apache-2.0), UPX (GPL-2.0-or-later), 7-Zip 
 this repository. Samples are fetched from [MalwareBazaar](https://bazaar.abuse.ch/) under its terms
 of use.
 
-The viewer's typefaces (Playfair Display, Cormorant Garamond, Lora, JetBrains Mono and LXGW WenKai
-TC, all under the SIL Open Font License 1.1) are also fetched at build time and served by the app
-itself, so the page loads nothing from outside while it is open.
+The viewer's typeface (JetBrains Mono, SIL Open Font License 1.1) is also fetched at build time and
+served by the app itself, so the page loads nothing from outside while it is open.
 
 ## Background
 

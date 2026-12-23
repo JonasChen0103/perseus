@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assembles the web fonts the viewer serves itself: one stylesheet plus only the woff2 files it
+# Assembles the web font the viewer serves itself: one stylesheet plus only the woff2 files it
 # refers to. Runs in the "fonts" build stage of app.Dockerfile, after npm install.
 set -eu
 
@@ -18,11 +18,7 @@ add() {
   done
 }
 
-add playfair-display   latin-400-italic latin-500-italic
-add cormorant-garamond latin-500 latin-600 latin-400-italic latin-500-italic latin-600-italic
-add lora               latin-400 latin-500 latin-600 latin-400-italic
-add jetbrains-mono     latin-300 latin-400 latin-700
-add lxgw-wenkai-tc     300 400 700
+add jetbrains-mono latin-400 latin-700
 
 # woff2 only: every browser that can run the viewer reads it
 sed -i "s#, url([^)]*\.woff) format('woff')##g" "$css"
