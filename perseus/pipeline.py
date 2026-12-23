@@ -1,7 +1,8 @@
 """One analysis run, from sample to report. Every step is written to an event log that the viewer
-tails live and can replay later.
+tails live and can replay later. Events carry data and codes, never display text, so the viewer can
+show a run in either language.
 
-CLI:  python3 -m perseus.pipeline <file name in the inbox | sha256 to download>
+CLI:  python3 -m perseus.pipeline <file name in the inbox | sha256 to download> [zh|en]
 """
 from __future__ import annotations
 
@@ -43,47 +44,49 @@ def new_run_id() -> str:
     return time.strftime("%Y%m%d-%H%M%S") + f"-{os.urandom(2).hex()}"
 
 
-def run(run_id: str, source: str, value: str, echo=None) -> str:
-    """source is "inbox" (value = file name) or "sha256" (value = hash to download). Returns the status."""
+def run(run_id: str, source: str, value: str, lang: str = "zh", echo=None) -> str:
+    """source is "inbox" (value = file name) or "sha256" (value = hash to download).
+    lang is the language the model writes the report in. Returns the status."""
     emit = EventLog(run_id, echo).emit
     stage_now = [""]
 
-    def stage(sid: str, status: str, detail: str = "") -> None:
+    def stage(sid: str, status: str, **info) -> None:
         stage_now[0] = sid if status == "running" else ""
-        emit({"type": "stage", "id": sid, "status": status, "detail": detail})
+        emit({"type": "stage", "id": sid, "status": status, **info})
 
     def progress(sid: str):
-        return lambda text: emit({"type": "progress", "id": sid, "text": text})
+        return lambda info: emit({"type": "progress", "id": sid, **(info if isinstance(info, dict) else {})})
 
     status = "failed"
     try:
         cfg = llm.config()
-        emit({"type": "meta", "model": cfg["model"], "endpoint": cfg["host"], "source": source, "sample": value})
+        emit({"type": "meta", "model": cfg["model"], "endpoint": cfg["host"], "source": source,
+              "sample": value, "lang": lang})
 
         name = value
         if source == "sha256":
             stage("fetch", "running")
             name = fetch.download(value)
-            stage("fetch", "done", "MalwareBazaar")
+            stage("fetch", "done")
 
         stage("intake", "running")
         meta = client.call("ingest", {"name": name}, on_progress=progress("intake"))
         emit({**meta, "type": "sample"})
-        stage("intake", "done", f"{meta['machine']} {meta['bits']}-bit，殼：{meta['packer']}")
+        stage("intake", "done")
         sha = meta["sha256"]
 
         stage("ghidra", "running")
         res = client.call("analyze", {"sha256": sha}, on_progress=progress("ghidra"))
-        stage("ghidra", "done", f"{res['functions']} 個函式" + ("（快取）" if res["cached"] else f"，{res['seconds']} 秒"))
+        stage("ghidra", "done", functions=res["functions"], seconds=res["seconds"], cached=res["cached"])
         try:    # the viewer's picture of the sample; the analysis does not depend on it
-            emit({"type": "bytemap", "functions": res["functions"], **client.call("bytemap", {"sha256": sha})})
+            emit({"type": "bytemap", **client.call("bytemap", {"sha256": sha})})
         except client.WorkerError:
             pass
 
         stage("ai", "running")
-        out = agent.run(sha, meta, emit, session=run_id)
+        out = agent.run(sha, meta, emit, session=run_id, lang=lang)
         if out is None:
-            stage("ai", "failed", "模型沒有在步數上限內交出報告")
+            stage("ai", "failed", reason="no_report")
             # The deterministic extractor still stands on its own.
             emit({"type": "fallback", "config": client.call("extract_config", {"sha256": sha})})
         else:
@@ -103,7 +106,7 @@ def run(run_id: str, source: str, value: str, echo=None) -> str:
 
 def _print(ev: dict) -> None:
     kind = ev["type"]
-    if kind == "progress":
+    if kind in ("progress", "bytemap"):
         return
     brief = {k: v for k, v in ev.items() if k not in ("i", "t", "type", "thinking")}
     print(f"[{ev['t']:7.1f}s] {kind:11s} {json.dumps(brief, ensure_ascii=False)[:1200]}", flush=True)
@@ -111,6 +114,7 @@ def _print(ev: dict) -> None:
 
 if __name__ == "__main__":
     target = sys.argv[1]
+    language = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] in ("zh", "en") else "zh"
     is_hash = bool(_SHA.fullmatch(target)) and not (Path("/inbox") / target).exists()
-    result = run(new_run_id(), "sha256" if is_hash else "inbox", target, echo=_print)
+    result = run(new_run_id(), "sha256" if is_hash else "inbox", target, language, echo=_print)
     sys.exit(0 if result == "verified" else 1)

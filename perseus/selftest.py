@@ -43,7 +43,7 @@ def scripted_chat(messages: list[dict], tools: list[dict], on_text=None, session
         "notable_strings": ["TSource Engine Query"], "yara_rule": rule,
         "attack_methods": [{"name": "VSE flood", "evidence": "TSource Engine Query in the table",
                             "function": cfg["table_init_function"]}],
-        "summary_zh": "自我測試：照稿演出的假模型，不是真的分析。",
+        "summary": "自我測試用的照稿假模型，沒有做真的分析。",
     }
     if turn == 3:   # an address no tool ever returned: verification must refuse it
         report["c2"].append({"address": "invented.example.net", "port": 23})

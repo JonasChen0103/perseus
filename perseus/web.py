@@ -3,7 +3,7 @@
 GET  /                      the viewer
 GET  /api/state             model, inbox files, past runs, the active run
 GET  /api/events?run=&since= events of one run from index `since`
-POST /api/run               {"source": "inbox"|"sha256", "value": ...}  starts a run
+POST /api/run               {"source": "inbox"|"sha256", "value": ..., "lang": "zh"|"en"}  starts a run
 """
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ def _runs() -> list[dict]:
         done = evs[-1] if evs[-1]["type"] == "done" else None
         runs.append({"id": d.name, "sample": sample.get("name") or meta.get("sample", ""),
                      "sha256": sample.get("sha256", ""), "model": meta.get("model", ""),
+                     "lang": meta.get("lang", "zh"),
                      "status": done["status"] if done else "running",
                      "steps": sum(e["type"] == "tool_call" for e in evs), "seconds": evs[-1]["t"]})
     return runs
@@ -72,6 +73,19 @@ def _samples() -> list[dict]:
     return [{"name": n, **_known.get(n, {})} for n in names]
 
 
+_last_isolation: list[dict] | None = None
+
+
+def _isolation() -> list[dict] | None:
+    """The worker's own isolation checks; the last known answer while it is busy."""
+    global _last_isolation
+    try:
+        _last_isolation = client.call("isolation", timeout=2)["checks"]
+    except client.WorkerError:
+        pass
+    return _last_isolation
+
+
 def _state() -> dict:
     try:
         cfg = llm.config()
@@ -79,13 +93,15 @@ def _state() -> dict:
     except llm.LLMError as e:
         model, endpoint = "", str(e)
     return {"model": model, "endpoint": endpoint, "abuse_key": bool(os.environ.get("ABUSE_CH_AUTH_KEY")),
-            "samples": _samples(), "runs": _runs(), "active": _active}
+            "samples": _samples(), "runs": _runs(), "active": _active, "isolation": _isolation()}
 
 
-def _start(source: str, value: str) -> str:
+def _start(source: str, value: str, lang: str) -> str:
     global _active
     if source not in ("inbox", "sha256"):
         raise ValueError("bad source")
+    if lang not in ("zh", "en"):
+        lang = "zh"
     if source == "inbox" and not (value and "/" not in value and "\\" not in value and (INBOX / value).is_file()):
         raise ValueError("no such file in the inbox")
     if not _lock.acquire(blocking=False):
@@ -96,7 +112,7 @@ def _start(source: str, value: str) -> str:
     def work() -> None:
         global _active
         try:
-            pipeline.run(run_id, source, value)
+            pipeline.run(run_id, source, value, lang)
         finally:
             _active = None
             _lock.release()
@@ -159,7 +175,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4096)))
-            self._json({"run": _start(str(body.get("source", "")), str(body.get("value", "")).strip())})
+            self._json({"run": _start(str(body.get("source", "")), str(body.get("value", "")).strip(),
+                                      str(body.get("lang", "zh")))})
         except RuntimeError as e:
             self._json({"error": str(e)}, 409)
         except (ValueError, TypeError) as e:
