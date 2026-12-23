@@ -192,6 +192,8 @@ worker 會從內部檢查這些條件，任何一項不成立就拒絕收樣本�
 
 容器映像檔在建置時會安裝 Ghidra（Apache-2.0）、UPX（GPL-2.0-or-later）、7-Zip（LGPL）、YARA（BSD-3-Clause）和 OpenAI Python SDK（Apache-2.0）。這個 repo 不散布其中任何一項。樣本依 [MalwareBazaar](https://bazaar.abuse.ch/) 的使用條款取得。
 
+檢視器用的字體（Playfair Display、Cormorant Garamond、Lora、JetBrains Mono、LXGW WenKai TC，皆為 SIL Open Font License 1.1）同樣在建置時下載，由 app 自己提供，所以頁面開著的時候不會向外連線載入任何東西。
+
 ## 背景
 
 Perseus 起源於 AIS3 2026 的一個專題，原本想用固定的多階段流程逆向任意惡意程式。評審的意見是範圍太大，所以這個版本只做一個家族，並把「用模型檢查模型」改成「和工具輸出核對」。

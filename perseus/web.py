@@ -1,6 +1,7 @@
 """Viewer backend. Standard library only; docker-compose publishes it on 127.0.0.1:8765.
 
 GET  /                      the viewer
+GET  /fonts/...             its fonts, self-hosted
 GET  /api/state             model, inbox files, past runs, the active run
 GET  /api/events?run=&since= events of one run from index `since`
 POST /api/run               {"source": "inbox"|"sha256", "value": ..., "lang": "zh"|"en"}  starts a run
@@ -19,6 +20,8 @@ from . import client, llm, pipeline
 
 PORT = 8765
 VIEWER = Path(__file__).with_name("viewer.html")
+FONTS = Path("/app/fonts")          # built into the image, see docker/fonts.sh
+FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
 INBOX = Path("/inbox")
 ALLOWED_HOSTS = {"localhost", "127.0.0.1"}   # Host header check; blocks DNS rebinding
 _RUN_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
@@ -127,14 +130,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                         "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; "
                          "img-src 'self' data:; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -154,6 +157,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/":
             self._send(200, VIEWER.read_bytes(), "text/html; charset=utf-8")
+        elif url.path.startswith("/fonts/"):
+            target = (FONTS / url.path[len("/fonts/"):]).resolve()
+            if FONTS in target.parents and target.is_file() and target.suffix in FONT_TYPES:
+                self._send(200, target.read_bytes(), FONT_TYPES[target.suffix], "public, max-age=604800")
+            else:
+                self._json({"error": "not found"}, 404)
         elif url.path == "/api/state":
             self._json(_state())
         elif url.path == "/api/events":
