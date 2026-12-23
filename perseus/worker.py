@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socketserver
 import subprocess
 import time
@@ -263,12 +264,14 @@ def t_analyze(a: dict, emit) -> dict:
                    "-scriptPath", "/app/ghidra_scripts", "-postScript", "DumpProgram.java", str(outd),
                    "-deleteProject", "-analysisTimeoutPerFile", "900"]
             with open(log_path, "w") as log:
-                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+                # analyzeHeadless is a script that starts Java as a child. In its own process group,
+                # a timeout can stop both; killing the script alone leaves the JVM running.
+                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                 while p.poll() is None:
                     time.sleep(3)
                     emit({"code": "ghidra", "seconds": int(time.time() - t0)})
                     if time.time() - t0 > GHIDRA_TIMEOUT_S:
-                        p.kill()
+                        os.killpg(p.pid, signal.SIGKILL)
                         p.wait()
                         raise ToolError("Ghidra timed out")
             if not (outd / "dump.json").exists():
