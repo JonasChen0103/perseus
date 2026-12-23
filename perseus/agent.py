@@ -64,7 +64,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
         {"role": "system", "content": PREAMBLE.format(language=language) + _skill_text()},
         {"role": "user", "content": "Analyse this sample.\nIntake result: " + json.dumps(meta, ensure_ascii=False)},
     ]
-    evidence: list[str] = []        # untrimmed results that show sample content: what a report is checked against
+    evidence: dict = {"strings": [], "code": [], "ports": []}      # sample content seen so far, untrimmed
     submits = nudges = 0
 
     for step in range(1, MAX_STEPS + 1):
@@ -101,7 +101,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                 ok, content = False, "ERROR: the tool arguments were not valid JSON. Call the tool again."
             elif name == "submit_report":
                 submits += 1
-                result = verify.verify(args, "\n".join(evidence), sha256)
+                result = verify.verify(args, evidence, sha256)
                 report = result.pop("report")           # in the schema's shape, whatever the model sent
                 emit({"type": "verify", "step": step, "attempt": submits, **result})
                 if result["ok"] or submits >= 3:
@@ -110,9 +110,9 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                 else:
                     ok, content = False, verify.feedback(result)
             else:
-                ok, content, counts = tools.dispatch(name, args, sha256)
-                if counts:
-                    evidence.append(content)
+                ok, content, seen = tools.dispatch(name, args, sha256)
+                for kind, values in (seen or {}).items():
+                    evidence[kind].extend(values)
             emit({"type": "tool_result", "step": step, "name": name, "ok": ok, "text": content[:20000]})
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
 

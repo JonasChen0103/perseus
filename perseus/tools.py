@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from . import client
 
@@ -88,23 +89,51 @@ def schema(lang: str = "zh") -> list[dict]:
 
 
 NAMES = {t["function"]["name"] for t in schema()}
-# Tools whose results show content of the sample itself. A report may only cite what these returned.
-# The others answer about structure (sizes, who calls what, a rule's verdict) and would let system
-# paths or the model's own words pass for sample content.
-EVIDENCE = {"extract_config", "network_indicators", "strings", "search_code", "decompile", "read_bytes", "try_decode"}
 
 
-def dispatch(name: str, args: dict, sha256: str) -> tuple[bool, str, bool]:
-    """Runs one worker tool. Returns (ok, text for the model, whether that text is evidence).
+def _printable(hexdump: list[str]) -> list[str]:
+    """The readable strings in a hexdump: each run of printable bytes, as it sits in the sample."""
+    data = b"".join(bytes.fromhex(line.split("  ")[1].replace(" ", "")) for line in hexdump)
+    return [m.decode() for m in re.findall(rb"[\x20-\x7e]{2,}", data)]
 
-    An error is never evidence: it repeats what the model sent. Neither is a decoding with a key
-    longer than one byte, because such a key can turn stored bytes into text of the model's choosing."""
+
+def content(name: str, r: dict) -> dict | None:
+    """What in a tool's result is content of the sample, as {"strings", "code", "ports"}.
+
+    A report may cite only this. Everything else in a result is the tool talking: field names,
+    counts, offsets, lengths, arguments repeated back. None means the result holds no content, which
+    is the case for tools that answer about structure (sizes, who calls what, a rule's verdict)."""
+    def col(rows, key: str) -> list[str]:
+        return [str(x[key]) for x in rows or [] if x.get(key) not in (None, "")]
+
+    if name == "extract_config":
+        rows = [e for g in ("entries", "other_decoded_strings", "credential_strings") for e in r.get(g) or []]
+        return {"strings": col(rows, "text"), "ports": [e["port"] for e in rows if e.get("port")]}
+    if name == "strings":
+        return {"strings": col(r.get("strings"), "value")}
+    if name == "network_indicators":
+        consts = r.get("ipv4_constants_in_code")
+        return {"strings": col(r.get("plaintext_strings"), "value") + col(consts, "ip"), "code": col(consts, "line")}
+    if name == "search_code":
+        return {"code": col(r.get("matches"), "line")}
+    if name == "decompile":
+        return {"code": [str(r.get("code", ""))]}
+    if name == "read_bytes":
+        return {"strings": _printable(r.get("hexdump") or [])}
+    # A decoding counts only with a one-byte key: a longer key can turn stored bytes into any text.
+    if name == "try_decode" and len(str(r.get("key", ""))) == 2:
+        return {"strings": [str(x) for x in r.get("decoded_strings") or []] + _printable(r.get("hexdump") or [])}
+    return None
+
+
+def dispatch(name: str, args: dict, sha256: str) -> tuple[bool, str, dict | None]:
+    """Runs one worker tool. Returns (ok, text for the model, the sample content in the result).
+    An error carries no content: it repeats what the model sent."""
     if name not in NAMES or name == "submit_report":
-        return False, f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(NAMES))}", False
+        return False, f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(NAMES))}", None
     args = {k: v for k, v in args.items() if k != "why"}
     try:
         result = client.call(name, {**args, "sha256": sha256})
     except client.WorkerError as e:
-        return False, f"ERROR: {e}", False
-    evidence = name in EVIDENCE and not (name == "try_decode" and len(str(result.get("key", ""))) != 2)
-    return True, json.dumps(result, ensure_ascii=False), evidence
+        return False, f"ERROR: {e}", None
+    return True, json.dumps(result, ensure_ascii=False), content(name, result)

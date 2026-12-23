@@ -1,14 +1,14 @@
 """Checks a submitted report against what the tools actually returned.
 
-The model's word is never enough: a value counts only if it appears, whole, in a result that shows
-content of the sample from this run; a cited function must exist; and the YARA rule must really
-compile and match. The caller decides which results count as evidence (tools.dispatch): errors and
-anything else that repeats the model's own input do not.
+The model's word is never enough: a value counts only if it appears, whole, in content of the
+sample that a tool showed during this run; a cited function must exist; and the YARA rule must
+really compile and match. The evidence is {"strings", "code", "ports"} as tools.content picks it
+out of each result: what the tools themselves add (field names, counts, offsets) is not in it.
 
 Results carry codes, not prose, so the viewer can show them in any language:
-  kind: c2 | scan_receiver | decoy | credential | string | function | technique | rule | report
+  kind: c2 | scan_receiver | decoy | credential | string | function | technique | rule | text | report
   why : address_not_seen | port_not_seen | not_seen | no_function | no_technique | bad_address |
-        bad_shape | rule_compile | rule_no_match | rule_false_positive
+        bad_shape | nothing_checked | rule_compile | rule_no_match | rule_false_positive
 """
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ WHY = {
     "no_technique": "MITRE ATT&CK has no technique with that ID",
     "bad_address": "give a bare IPv4 address or host name, and the port in its own field",
     "bad_shape": "this field is not in the shape the submit_report schema asks for",
+    "nothing_checked": "the report holds nothing that can be checked: put addresses, strings and techniques "
+                       "in their own fields, not in the summary",
     "rule_compile": "the rule does not compile",
     "rule_no_match": "the rule does not match the sample",
     "rule_false_positive": "the rule also matches clean files",
@@ -35,6 +37,7 @@ WHY = {
 ENDPOINTS = (("c2", "c2"), ("scan_receiver", "scan_receiver"), ("decoy", "decoy_addresses"))
 _WORD = "0-9A-Za-z_.-"      # characters that continue a word, a number or a host name
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
+_IPV4_IN_PROSE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
 _HOST = re.compile(r"(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
 
 
@@ -44,24 +47,26 @@ def techniques() -> dict[str, str]:
     return json.loads(Path(__file__).with_name("attack.json").read_text(encoding="utf-8"))["techniques"]
 
 
-def _seen(value: str, evidence: str) -> bool:
-    """True if value appears in the evidence as a whole word, not as a piece of a longer word, number
-    or host name: "cnc" is not seen in "cnc.example.test". Evidence is JSON text, so the escaped
-    spelling is tried too."""
-    for form in {value, json.dumps(value, ensure_ascii=False)[1:-1]} if value else ():
-        before = f"(?<![{_WORD}])" if re.match(f"[{_WORD}]", form) else ""
-        after = f"(?![{_WORD}])" if re.search(f"[{_WORD}]$", form) else ""
-        if re.search(before + re.escape(form) + after, evidence):
-            return True
-    return False
+def _seen(value: str, text: str) -> bool:
+    """True if value appears in the text as a whole word, not as a piece of a longer word, number or
+    host name: "cnc" is not seen in "cnc.example.test"."""
+    if not value:
+        return False
+    before = f"(?<![{_WORD}])" if re.match(f"[{_WORD}]", value) else ""
+    after = f"(?![{_WORD}])" if re.search(f"[{_WORD}]$", value) else ""
+    return bool(re.search(before + re.escape(value) + after, text))
 
 
-def _port_seen(port: int, evidence: str) -> bool:
-    """A port from the table shows up as "port": N. One read out of code shows up as a number in the
-    decompiled C, in decimal or hex, possibly byte-swapped (htons on a little-endian CPU)."""
+def _port_seen(port: int, evidence: dict) -> bool:
+    """A port from the config table is listed there. One read out of code is a number in the
+    decompiled C, in decimal or hex, possibly byte-swapped (htons on a little-endian CPU). Numbers
+    anywhere else, such as a string's offset or a length, say nothing about ports."""
+    if port in evidence.get("ports", ()):
+        return True
+    code = "\n".join(evidence.get("code", ()))
     swapped = (port & 0xFF) << 8 | port >> 8
     forms = {str(port), f"0x{port:x}", f"0x{swapped:x}", str(swapped)}
-    return any(re.search(rf"(?<![0-9A-Za-z_]){re.escape(f)}(?![0-9A-Za-z_])", evidence, re.I) for f in forms)
+    return any(re.search(rf"(?<![0-9A-Za-z_]){re.escape(f)}(?![0-9A-Za-z_])", code, re.I) for f in forms)
 
 
 def clean(report) -> tuple[dict, list[str]]:
@@ -126,9 +131,10 @@ def clean(report) -> tuple[dict, list[str]]:
     return out, list(dict.fromkeys(bad))
 
 
-def verify(report, evidence: str, sha256: str, call=client.call) -> dict:
+def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
     """Returns {"ok", "checks", "report"}; "report" is the cleaned report the checks refer to."""
     report, misshapen = clean(report)
+    text = "\n".join([*evidence.get("strings", ()), *evidence.get("code", ())])
     checks: list[dict] = []
 
     def add(kind: str, value, ok: bool, why: str = "", **extra) -> None:
@@ -143,7 +149,7 @@ def verify(report, evidence: str, sha256: str, call=client.call) -> dict:
             shown = f"{addr}:{port}" if port else addr
             if not (_IPV4.fullmatch(addr) or _HOST.fullmatch(addr)):
                 add(kind, shown, False, "bad_address")
-            elif not _seen(addr, evidence):
+            elif not _seen(addr, text):
                 add(kind, shown, False, "address_not_seen")
             elif port and not _port_seen(port, evidence):
                 add(kind, shown, False, "port_not_seen")
@@ -152,7 +158,7 @@ def verify(report, evidence: str, sha256: str, call=client.call) -> dict:
 
     for kind, key in (("credential", "credential_strings"), ("string", "notable_strings")):
         for s in report[key]:
-            add(kind, s, _seen(s, evidence), "not_seen")
+            add(kind, s, _seen(s, text), "not_seen")
 
     cited = [m["function"] for m in report["attack_methods"] if m["function"]]
     if cited:
@@ -181,6 +187,16 @@ def verify(report, evidence: str, sha256: str, call=client.call) -> dict:
         else:
             add("rule", "YARA", True, clean=r.get("clean_files_checked", 0))
 
+    # An address written into the free text is still a claim about the sample.
+    prose = [report["summary"], report["encryption"], *report["differences_from_stock_mirai"]]
+    prose += [x["evidence"] for key in ("c2", "scan_receiver", "decoy_addresses", "attack_methods", "mitre_attack")
+              for x in report[key]]
+    for ip in dict.fromkeys(_IPV4_IN_PROSE.findall(" ".join(prose))):
+        if not _seen(ip, text):
+            add("text", ip, False, "address_not_seen")
+
+    if not checks:      # nothing was checked, so nothing was verified
+        add("report", "", False, "nothing_checked")
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "report": report}
 
 
@@ -195,7 +211,8 @@ def feedback(result: dict) -> str:
 
 def demo() -> None:
     sha = "0" * 64
-    evidence = json.dumps({"entries": [{"text": "cnc.example.test", "port": 23}, {"text": "root"}]})
+    evidence = {"strings": ["cnc.example.test", "root", "Host:\r\n10.20.30.40\tgw.example.test"],
+                "code": ["  local_18.sin_port = 0x5000;"], "ports": [23]}
 
     def why(report: dict) -> list[str]:
         return [c["why"] for c in verify(report, evidence, sha)["checks"]]
@@ -205,6 +222,14 @@ def demo() -> None:
     assert not invented["ok"] and invented["checks"][0]["why"] == "address_not_seen"
     assert "evil.example.net" in feedback(invented)
     assert why({"c2": [{"address": "cnc.example.test", "port": 2323}]}) == ["port_not_seen"]
+    assert why({"c2": [{"address": "cnc.example.test", "port": 80}]}) == [""]          # htons(80) in the code
+    assert why({"c2": [{"address": "10.20.30.40"}, {"address": "gw.example.test"}]}) == ["", ""]   # after \n and \t
+
+    # nothing checkable is not a verified report, and an address in the prose is still checked
+    empty = verify({"family": "mirai", "confidence": "high", "summary": "A Mirai bot."}, evidence, sha)
+    assert not empty["ok"] and [c["why"] for c in empty["checks"]] == ["nothing_checked"]
+    told = verify({"summary": "The C2 is 203.0.113.7. It also uses 10.20.30.40."}, evidence, sha)
+    assert [(c["kind"], c["value"]) for c in told["checks"]] == [("text", "203.0.113.7")], told
 
     # a piece of a real value is not the value
     assert why({"c2": [{"address": "example.test"}]}) == ["address_not_seen"]
@@ -217,7 +242,7 @@ def demo() -> None:
     assert why({"c2": ["cnc.example.test:23"]}) == [""]
     assert why({"c2": [{"address": "cnc.example.test", "port": "23/tcp"}]}) == ["bad_shape"]
     assert why({"yara_rule": ["rule x { condition: true }"]}) == ["bad_shape"]
-    assert why({"attack_methods": ["udp flood"]}) == []
+    assert why({"attack_methods": ["udp flood"]}) == ["nothing_checked"]
     junk = [None, 0, 1.5, True, "x", [], {}, [None], [1], ["x"], [[]], [{}], [{"address": 5}], {"address": []},
             [{"address": "a", "port": -1}], [{"name": 3}], [{"name": "n", "function": 7}], [{"id": 1498}]]
     for key in ("family", "summary", "yara_rule", "c2", "scan_receiver", "decoy_addresses", "credential_strings",

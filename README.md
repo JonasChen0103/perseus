@@ -40,11 +40,16 @@ A language model can produce a plausible C2 address that is in no part of the bi
 accepts an indicator only when a tool returned it, so every value in a report is known to be in
 the sample.
 
-Only results that show sample content count: the config table, strings, decompiled code, byte
-reads, and decoding with a one-byte key. Error messages, rule-test results and decoding with a
-longer key do not, because they can be made to repeat whatever the model sent. A value must match
-as a whole word, so part of a host name does not pass for the host, and an address must be a bare
-IPv4 address or host name.
+Only the sample's own content counts, and it is picked out of each result field by field: decoded
+table entries, strings, decompiled code, the readable bytes of a byte read, and what a one-byte key
+decodes. Whatever a tool adds itself does not count: field names, counts, offsets, error messages,
+a rule's verdict, or a decoding with a longer key. Those can be made to repeat what the model sent.
+
+A value must match as a whole word, so part of a host name does not pass for the host. An address
+must be a bare IPv4 address or host name, and a port must come from the config table or from
+decompiled code. An IPv4 address written into the summary or another free-text field is checked
+like any other. A report with nothing that can be checked is rejected instead of counting as
+verified.
 
 ### Deterministic extraction first
 
@@ -269,6 +274,8 @@ Known limits:
   assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role
   assignments as the model's reading of the code and check the cited function.
 - An ATT&CK ID is checked to exist. That the technique describes the sample is not checked.
+- In free text only IPv4 addresses are checked. A host name the model writes into the summary is
+  not.
 - The STIX export carries the SHA-256 only, and no MD5 or SHA-1.
 - Results depend on the model. The playbook budgets about 12 tool calls per run.
 
