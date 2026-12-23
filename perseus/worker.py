@@ -45,6 +45,63 @@ class ToolError(Exception):
     """Bad request or expected failure; the message goes back to the caller as-is."""
 
 
+# Samples are kept XOR-masked in /cache, so no runnable malware sits on disk. The clear copy exists
+# only in /work, which is mounted noexec, for as long as Ghidra needs it.
+_MASK = bytes(i ^ 0x5A for i in range(256))
+
+
+def _mask(data: bytes) -> bytes:
+    return data.translate(_MASK)     # XOR is its own inverse: the same call masks and unmasks
+
+
+_iso_cache: tuple[float, list[dict]] = (0.0, [])
+
+
+def isolation() -> list[dict]:
+    """Checks, from the inside, that this process really is confined the way docker-compose.yml says.
+    Intake refuses to run if any of them fails, e.g. when the image is started by hand without them."""
+    global _iso_cache
+    if time.time() - _iso_cache[0] < 30:
+        return _iso_cache[1]
+    status = Path("/proc/self/status").read_text()
+    mounts = {f[1]: f[3].split(",") for f in (m.split() for m in Path("/proc/mounts").read_text().splitlines())
+              if len(f) > 3}
+
+    def root_writable() -> bool:
+        try:
+            open("/usr/.perseus-probe", "w").close()
+            os.unlink("/usr/.perseus-probe")
+            return True
+        except OSError:
+            return False
+
+    def elf_at_rest() -> bool:
+        for p in CACHE.glob("*/*"):
+            if p.is_file() and not p.is_symlink():
+                with open(p, "rb") as f:
+                    if f.read(4) == b"\x7fELF":
+                        return True
+        return False
+
+    checks = [
+        ("no_network", sorted(os.listdir("/sys/class/net")) == ["lo"]),
+        ("not_root", os.getuid() != 0),
+        ("no_capabilities", re.search(r"CapEff:\s*0+\s", status) is not None),
+        ("no_new_privileges", re.search(r"NoNewPrivs:\s*1", status) is not None),
+        ("readonly_root", not root_writable()),
+        ("work_noexec", "noexec" in mounts.get("/work", [])),
+        ("nothing_runnable_at_rest", not elf_at_rest()),
+    ]
+    _iso_cache = (time.time(), [{"check": name, "ok": bool(ok)} for name, ok in checks])
+    return _iso_cache[1]
+
+
+def _require_isolation() -> None:
+    failed = [c["check"] for c in isolation() if not c["ok"]]
+    if failed:
+        raise ToolError("refusing to handle samples, isolation check failed: " + ", ".join(failed))
+
+
 def _hex(n: int) -> str:
     return f"0x{n:x}"
 
@@ -73,7 +130,7 @@ class Dump:
         self.arch = j["arch"]
         self.big_endian = bool(j.get("big_endian"))
         self.blocks = j["blocks"]
-        self.mem = (d / "mem.bin").read_bytes()
+        self.mem = _mask((d / "mem.dat").read_bytes())
         self.funcs = {f["addr"]: f for f in j["functions"]}
         self.starts = sorted(self.funcs)
         self.strings = j["strings"]
@@ -129,7 +186,12 @@ def _dump(args: dict) -> Dump:
 
 # ---- intake -----------------------------------------------------------------------------------
 
+def t_isolation(a: dict, emit) -> dict:
+    return {"checks": isolation()}
+
+
 def t_ingest(a: dict, emit) -> dict:
+    _require_isolation()
     name = str(a.get("name", ""))
     if not name or "/" in name or "\\" in name or name.startswith("."):
         raise ToolError("bad file name")
@@ -141,7 +203,7 @@ def t_ingest(a: dict, emit) -> dict:
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     if name.lower().endswith(".zip"):
-        emit("decrypting the archive")
+        emit({"code": "decrypt"})
         ex = tmp / "x"
         p = subprocess.run(["7z", "x", "-y", "-pinfected", f"-o{ex}", str(src)],
                            capture_output=True, text=True, timeout=180)
@@ -160,11 +222,12 @@ def t_ingest(a: dict, emit) -> dict:
     if (out / "meta.json").exists():
         return json.loads((out / "meta.json").read_text(encoding="utf-8"))
 
-    emit("identifying the file and checking for a packer")
+    emit({"code": "identify"})
     res = intake.unpack(raw, tmp)
     out.mkdir(exist_ok=True)
-    shutil.copyfile(res["path"], out / "sample.bin")
-    os.chmod(out / "sample.bin", 0o400)
+    (out / "sample.dat").write_bytes(_mask(res["path"].read_bytes()))
+    os.chmod(out / "sample.dat", 0o400)
+    shutil.rmtree(tmp, ignore_errors=True)
     elf = res["elf"]
     meta = {"sha256": sha, "name": name, "size": res["size"], "unpacked_size": res["unpacked_size"],
             "packer": res["packer"], "entropy": res["entropy"],
@@ -175,6 +238,7 @@ def t_ingest(a: dict, emit) -> dict:
 
 
 def t_analyze(a: dict, emit) -> dict:
+    _require_isolation()
     sha = _sha(a)
     d = CACHE / sha
     if not (d / "meta.json").exists():
@@ -182,12 +246,13 @@ def t_analyze(a: dict, emit) -> dict:
     cached = (d / "dump.json").exists()
     t0 = time.time()
     if not cached:
-        proj, outd = WORK / "proj", WORK / "dump"
-        for p in (proj, outd):
+        proj, outd, clear = WORK / "proj", WORK / "dump", WORK / "clear"
+        for p in (proj, outd, clear):
             shutil.rmtree(p, ignore_errors=True)
             p.mkdir(parents=True)
         (WORK / "home").mkdir(exist_ok=True)
-        cmd = [GHIDRA, str(proj), "perseus", "-import", str(d / "sample.bin"),
+        (clear / "sample.elf").write_bytes(_mask((d / "sample.dat").read_bytes()))   # noexec tmpfs only
+        cmd = [GHIDRA, str(proj), "perseus", "-import", str(clear / "sample.elf"),
                "-scriptPath", "/app/ghidra_scripts", "-postScript", "DumpProgram.java", str(outd),
                "-deleteProject", "-analysisTimeoutPerFile", "900"]
         log_path = WORK / "ghidra.log"
@@ -195,15 +260,17 @@ def t_analyze(a: dict, emit) -> dict:
             p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
             while p.poll() is None:
                 time.sleep(3)
-                emit(f"Ghidra is analysing and decompiling ({int(time.time() - t0)}s)")
+                emit({"code": "ghidra", "seconds": int(time.time() - t0)})
                 if time.time() - t0 > GHIDRA_TIMEOUT_S:
                     p.kill()
                     raise ToolError("Ghidra timed out")
+        shutil.rmtree(clear, ignore_errors=True)
         if not (outd / "dump.json").exists():
             tail = log_path.read_text(errors="replace")[-1500:]
             raise ToolError(f"Ghidra could not analyse the sample:\n{tail}")
-        for f in ("dump.json", "mem.bin"):
-            shutil.move(str(outd / f), str(d / f))
+        (d / "mem.dat").write_bytes(_mask((outd / "mem.bin").read_bytes()))
+        shutil.move(str(outd / "dump.json"), str(d / "dump.json"))
+        shutil.rmtree(outd, ignore_errors=True)
     dump = _dump(a)
     return {"cached": cached, "seconds": round(time.time() - t0, 1), "arch": dump.arch,
             "functions": len(dump.funcs), "strings": len(dump.strings)}
@@ -347,7 +414,7 @@ def t_check_rule(a: dict, emit) -> dict:
         rules = yara.compile(source=str(a.get("rule", "")), includes=False)
     except yara.Error as e:
         return {"compiles": False, "error": str(e)[:400]}
-    hit = bool(rules.match(data=(d.dir / "sample.bin").read_bytes(), timeout=30))
+    hit = bool(rules.match(data=_mask((d.dir / "sample.dat").read_bytes()), timeout=30))
     clean = [p for p in sorted(glob.glob("/usr/bin/*"))[:400] if os.path.isfile(p)]
     false_pos = []
     for p in clean:
@@ -442,7 +509,7 @@ def t_known_functions(a: dict, emit) -> dict:
 TOOLS = {f.__name__[2:]: f for f in (
     t_ingest, t_analyze, t_sample_info, t_list_functions, t_decompile, t_strings, t_xrefs,
     t_read_bytes, t_try_decode, t_extract_config, t_network_indicators, t_search_code, t_check_rule,
-    t_bytemap, t_inventory, t_known_functions)}
+    t_bytemap, t_inventory, t_isolation, t_known_functions)}
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -457,7 +524,7 @@ class Handler(socketserver.StreamRequestHandler):
                 fn = TOOLS.get(req.get("tool"))
                 if fn is None:
                     raise ToolError(f"unknown tool {req.get('tool')!r}")
-                result = fn(req.get("args") or {}, lambda text: self._send({"progress": text}))
+                result = fn(req.get("args") or {}, lambda info: self._send({"progress": info}))
                 self._send({"ok": True, "result": result})
             except (ToolError, intake.IntakeError) as e:
                 self._send({"ok": False, "error": str(e)})
