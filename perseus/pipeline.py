@@ -1,0 +1,116 @@
+"""One analysis run, from sample to report. Every step is written to an event log that the viewer
+tails live and can replay later.
+
+CLI:  python3 -m perseus.pipeline <file name in the inbox | sha256 to download>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import agent, client, fetch, llm
+
+RUNS = Path(os.environ.get("PERSEUS_RUNS", "/runs"))
+_SHA = re.compile(r"[0-9a-fA-F]{64}")
+
+
+class EventLog:
+    def __init__(self, run_id: str, echo=None):
+        self.dir = RUNS / run_id
+        self.dir.mkdir(parents=True)
+        self.path = self.dir / "events.jsonl"
+        self.t0 = time.time()
+        self.n = 0
+        self.echo = echo
+        self.lock = threading.Lock()
+
+    def emit(self, ev: dict) -> None:
+        with self.lock:
+            ev = {"i": self.n, "t": round(time.time() - self.t0, 2), **ev}
+            self.n += 1
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        if self.echo:
+            self.echo(ev)
+
+
+def new_run_id() -> str:
+    return time.strftime("%Y%m%d-%H%M%S") + f"-{os.urandom(2).hex()}"
+
+
+def run(run_id: str, source: str, value: str, echo=None) -> str:
+    """source is "inbox" (value = file name) or "sha256" (value = hash to download). Returns the status."""
+    emit = EventLog(run_id, echo).emit
+    stage_now = [""]
+
+    def stage(sid: str, status: str, detail: str = "") -> None:
+        stage_now[0] = sid if status == "running" else ""
+        emit({"type": "stage", "id": sid, "status": status, "detail": detail})
+
+    def progress(sid: str):
+        return lambda text: emit({"type": "progress", "id": sid, "text": text})
+
+    status = "failed"
+    try:
+        cfg = llm.config()
+        emit({"type": "meta", "model": cfg["model"], "endpoint": cfg["host"], "source": source, "sample": value})
+
+        name = value
+        if source == "sha256":
+            stage("fetch", "running")
+            name = fetch.download(value)
+            stage("fetch", "done", "MalwareBazaar")
+
+        stage("intake", "running")
+        meta = client.call("ingest", {"name": name}, on_progress=progress("intake"))
+        emit({**meta, "type": "sample"})
+        stage("intake", "done", f"{meta['machine']} {meta['bits']}-bit，殼：{meta['packer']}")
+        sha = meta["sha256"]
+
+        stage("ghidra", "running")
+        res = client.call("analyze", {"sha256": sha}, on_progress=progress("ghidra"))
+        stage("ghidra", "done", f"{res['functions']} 個函式" + ("（快取）" if res["cached"] else f"，{res['seconds']} 秒"))
+        try:    # the viewer's picture of the sample; the analysis does not depend on it
+            emit({"type": "bytemap", "functions": res["functions"], **client.call("bytemap", {"sha256": sha})})
+        except client.WorkerError:
+            pass
+
+        stage("ai", "running")
+        out = agent.run(sha, meta, emit, session=run_id)
+        if out is None:
+            stage("ai", "failed", "模型沒有在步數上限內交出報告")
+            # The deterministic extractor still stands on its own.
+            emit({"type": "fallback", "config": client.call("extract_config", {"sha256": sha})})
+        else:
+            status = "verified" if out["verification"]["ok"] else "unverified"
+            stage("ai", "done")
+            emit({"type": "report", **out})
+    except (client.WorkerError, llm.LLMError, fetch.FetchError) as e:
+        if stage_now[0]:
+            stage(stage_now[0], "failed")
+        emit({"type": "error", "text": str(e)})
+    except Exception as e:  # never leave a run without a final event
+        emit({"type": "error", "text": f"internal error: {type(e).__name__}: {e}"})
+    finally:
+        emit({"type": "done", "status": status})
+    return status
+
+
+def _print(ev: dict) -> None:
+    kind = ev["type"]
+    if kind == "progress":
+        return
+    brief = {k: v for k, v in ev.items() if k not in ("i", "t", "type", "thinking")}
+    print(f"[{ev['t']:7.1f}s] {kind:11s} {json.dumps(brief, ensure_ascii=False)[:1200]}", flush=True)
+
+
+if __name__ == "__main__":
+    target = sys.argv[1]
+    is_hash = bool(_SHA.fullmatch(target)) and not (Path("/inbox") / target).exists()
+    result = run(new_run_id(), "sha256" if is_hash else "inbox", target, echo=_print)
+    sys.exit(0 if result == "verified" else 1)

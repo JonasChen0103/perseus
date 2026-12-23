@@ -1,0 +1,29 @@
+# Stock Mirai reference (2016 source)
+
+## Config table (`table.c`)
+
+`table_init` fills the table with `add_entry(id, encrypted_bytes, length)`. `table_key` is
+`0xdeadbeef`; every byte is XORed with each of its four bytes, which equals XOR with `0x22`.
+Strings are stored with their terminator, so each stored entry ends with the key byte.
+Ports are two bytes in network byte order.
+
+Order of the first entries: C2 domain, C2 port (23), scan-report domain, scan-report port (48101),
+then strings such as `listening tun0`, `/proc/`, `/exe`, `/fd`, `/maps`, `/status`,
+`TSource Engine Query`, `/dev/watchdog`, `shell`, `enable`, `system`, `sh`, `/bin/busybox MIRAI`.
+
+## Scanner (`scanner.c`)
+
+`scanner_init` calls `add_auth_entry(user, password, weight)` about 60 times. The strings are XORed
+with the same key but stored without an encrypted terminator.
+
+## Attack methods (`attack.c`)
+
+`attack_init` registers one function per method id: 0 UDP flood, 1 VSE (Valve Source Engine query)
+flood, 2 DNS water-torture, 3 SYN flood, 4 ACK flood, 5 STOMP flood, 6 GRE IP flood,
+7 GRE Ethernet flood, 9 plain UDP flood, 10 HTTP flood.
+
+## Known forks
+
+Most forks keep the scheme and change only the key. Keys reported in public research include
+`0x54` (OWARI, JOSHO), `0x62` (Miori) and `0x04` (APEP). Others replace the cipher: V3G4 uses
+several XOR keys, hailBot and catDDoS use ChaCha20.

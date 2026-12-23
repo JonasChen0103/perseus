@@ -1,0 +1,66 @@
+---
+name: mirai-analysis
+description: Static analysis playbook for Linux ELF samples of the Mirai IoT botnet family and its forks. Use when a sample is suspected to be Mirai, to extract its config (C2, scan receiver, credentials), list its attack methods, and write a detection rule.
+---
+
+# Mirai analysis playbook
+
+Mirai is an IoT botnet whose source leaked in 2016; most IoT bots since are forks of it. A bot scans
+for devices with default telnet credentials, reports them, takes commands from a command-and-control
+(C2) server and launches DDoS attacks. Samples are static, stripped ELF files for many CPUs, so
+functions have names like `FUN_00401276`. See `reference.md` for the stock layout.
+
+What an analyst wants from a sample: the C2 address and port, the scan-report receiver, the
+credential list, the attack methods, how it differs from stock Mirai, and a detection rule.
+
+## Procedure
+
+Work in this order. You have a budget of about 12 tool calls: people are watching the analysis
+live, so do not re-derive what a tool has already told you, and do not chase a question for more
+than two or three calls. Report what you could not establish instead.
+
+1. `sample_info` — note the CPU and whether it was packed.
+2. `extract_config` — the deterministic extractor. If `found` is true you now have the XOR key and
+   the decoded table. The C2 is a `domain` or `ipv4` entry with a `port`. In stock Mirai the first
+   such entry is the C2 and the second is the scan-report receiver.
+   Many forks keep no address in the table at all. If there is no such entry, call
+   `network_indicators`: it lists plaintext addresses and IPv4 addresses hard-coded as constants,
+   with the function that uses each. Then `decompile` those functions to decide:
+   - The C2 is the address put into a socket address just before the bot connects, next to a port.
+   - Stock Mirai plants a **decoy**: `main` stores a fake address first, and the real one is loaded
+     later (in stock code, inside a signal handler used as an anti-debugging trick). If you find two
+     addresses, work out which is which and report the other under `decoy_addresses`.
+   - `8.8.8.8` and similar are DNS resolvers, not the C2.
+   Say in `evidence` which function convinced you. If you cannot tell, report what you found with
+   `confidence: low` rather than guessing.
+3. Confirm the structure with one look at the code, do not rely on strings alone. `extract_config`
+   already names `table_init_function` (the function that fills the table by calling one helper
+   dozens of times) and `credential_functions`. `decompile` the table function once and check that
+   it matches. That is enough; you do not need to find the XOR routine as well.
+   If those fields are missing, `list_functions` with `sort: repeat` finds the same functions.
+4. Credentials: use `credential_strings` from `extract_config` as they are.
+5. Attack methods: report a method only with evidence you already have — a decoded string tied to
+   it (for example `TSource Engine Query` means the Valve Source Engine flood). Do not go hunting
+   through the code for attack functions. An empty list is better than a guess.
+6. Detection rule: write a YARA rule from bytes that really are in the file. The table is stored
+   encrypted, so use `read_bytes` at an entry's `addr` and put those stored bytes in a hex string.
+   Add the ELF magic check `uint32(0) == 0x464c457f`. Run `check_rule` and fix the rule until it
+   compiles, matches the sample and has no false positives.
+7. `submit_report`.
+
+## When `extract_config` finds nothing
+
+- It says the strings are **plaintext**: the sample does not encrypt its config. This is common.
+  Use `network_indicators` for the addresses and `strings` for the rest, then decide from the code
+  which address is the C2. It may be a different family (for example Gafgyt); say so if it is.
+- Otherwise the variant changed the cipher. Find the decoding routine yourself:
+  `list_functions sort: xor`, `decompile` candidates, look for the key constant and the data it is
+  applied to, then test your hypothesis with `try_decode`. A correct key gives readable strings.
+- If you see the constant `expand 32-byte k` it is ChaCha20; a 256-step swap loop is RC4. These
+  cannot be decoded with the tools here. Report the algorithm you observed and state that the
+  config could not be decrypted statically. Do not guess a C2.
+
+## When it is not Mirai
+
+No table, no credential list, none of the usual strings: report `family: not-mirai` or `unknown`,
+explain what you saw, and leave the config fields empty.
