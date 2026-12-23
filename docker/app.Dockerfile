@@ -12,7 +12,7 @@ RUN npm install --no-audit --no-fund --loglevel=error \
 
 FROM python:3.13-slim
 
-RUN pip install --no-cache-dir "openai>=1.60"
+RUN pip install --no-cache-dir "openai==3.76.1"
 
 RUN useradd -u 10001 -m app \
  && mkdir -p /inbox /ipc /runs \
