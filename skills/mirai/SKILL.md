@@ -43,11 +43,14 @@ than two or three calls. Report what you could not establish instead.
 5. Attack methods: report a method only with evidence you already have: a decoded string tied to
    it (for example `TSource Engine Query` means the Valve Source Engine flood). Do not go hunting
    through the code for attack functions. An empty list is better than a guess.
-6. Detection rule: write a YARA rule from bytes that really are in the file. The table is stored
+6. ATT&CK: in `mitre_attack`, list the techniques from the table in the reference that your tool
+   results show, each with one sentence of evidence. Take the IDs from that table; an ID MITRE does
+   not list is rejected. Leave out a technique you have no evidence for.
+7. Detection rule: write a YARA rule from bytes that really are in the file. The table is stored
    encrypted, so use `read_bytes` at an entry's `addr` and put those stored bytes in a hex string.
    Add the ELF magic check `uint32(0) == 0x464c457f`. Run `check_rule` and fix the rule until it
    compiles, matches the sample and has no false positives.
-7. `submit_report`.
+8. `submit_report`.
 
 ## When `extract_config` finds nothing
 

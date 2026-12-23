@@ -38,6 +38,11 @@ def schema(lang: str = "zh") -> list[dict]:
         "attack_methods": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"}, "function": _ADDR,
             "evidence": {"type": "string", "description": f"in {language}"}}, "required": ["name", "evidence"]}},
+        "mitre_attack": {"type": "array", "items": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "MITRE ATT&CK technique ID, e.g. T1498.001"},
+            "evidence": {"type": "string", "description": f"one sentence in {language}: what in the sample shows it"}},
+            "required": ["id", "evidence"]},
+            "description": "ATT&CK techniques the sample implements; only ones a tool result shows"},
         "notable_strings": {**listed, "description": "other decoded strings worth knowing, copied exactly"},
         "differences_from_stock_mirai": {**listed, "description": f"short statements in {language}"},
         "yara_rule": {"type": "string", "description": "a rule that passed check_rule"},

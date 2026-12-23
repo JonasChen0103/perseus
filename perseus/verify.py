@@ -6,14 +6,16 @@ compile and match. The caller decides which results count as evidence (tools.dis
 anything else that repeats the model's own input do not.
 
 Results carry codes, not prose, so the viewer can show them in any language:
-  kind: c2 | scan_receiver | decoy | credential | string | function | rule | report
-  why : address_not_seen | port_not_seen | not_seen | no_function | bad_address | bad_shape |
-        rule_compile | rule_no_match | rule_false_positive
+  kind: c2 | scan_receiver | decoy | credential | string | function | technique | rule | report
+  why : address_not_seen | port_not_seen | not_seen | no_function | no_technique | bad_address |
+        bad_shape | rule_compile | rule_no_match | rule_false_positive
 """
 from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
+from pathlib import Path
 
 from . import client
 
@@ -22,6 +24,7 @@ WHY = {
     "port_not_seen": "the port does not appear in any tool output",
     "not_seen": "it does not appear in any tool output",
     "no_function": "the sample has no function at that address",
+    "no_technique": "MITRE ATT&CK has no technique with that ID",
     "bad_address": "give a bare IPv4 address or host name, and the port in its own field",
     "bad_shape": "this field is not in the shape the submit_report schema asks for",
     "rule_compile": "the rule does not compile",
@@ -33,6 +36,12 @@ ENDPOINTS = (("c2", "c2"), ("scan_receiver", "scan_receiver"), ("decoy", "decoy_
 _WORD = "0-9A-Za-z_.-"      # characters that continue a word, a number or a host name
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
 _HOST = re.compile(r"(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
+
+
+@lru_cache(maxsize=1)
+def techniques() -> dict[str, str]:
+    """MITRE ATT&CK Enterprise technique ids and their official names (see attack.json)."""
+    return json.loads(Path(__file__).with_name("attack.json").read_text(encoding="utf-8"))["techniques"]
 
 
 def _seen(value: str, evidence: str) -> bool:
@@ -104,6 +113,16 @@ def clean(report) -> tuple[dict, list[str]]:
             continue
         out["attack_methods"].append({"name": text(m["name"]), "function": text(m.get("function")),
                                       "evidence": text(m.get("evidence"))})
+
+    out["mitre_attack"] = []
+    for m in items("mitre_attack"):
+        m = {"id": m} if isinstance(m, str) else m if isinstance(m, dict) else {}
+        tid = text(m.get("id")).upper()
+        if not tid:
+            bad.append("mitre_attack")
+            continue
+        # the name shown is MITRE's, whatever the model called it
+        out["mitre_attack"].append({"id": tid, "name": techniques().get(tid, ""), "evidence": text(m.get("evidence"))})
     return out, list(dict.fromkeys(bad))
 
 
@@ -143,6 +162,9 @@ def verify(report, evidence: str, sha256: str, call=client.call) -> dict:
             known = {}
         for addr in cited:
             add("function", addr, known.get(addr, False), "no_function")
+
+    for tid in dict.fromkeys(m["id"] for m in report["mitre_attack"]):
+        add("technique", tid, tid in techniques(), "no_technique")
 
     rule = report["yara_rule"]
     if rule:
@@ -197,9 +219,9 @@ def demo() -> None:
     assert why({"yara_rule": ["rule x { condition: true }"]}) == ["bad_shape"]
     assert why({"attack_methods": ["udp flood"]}) == []
     junk = [None, 0, 1.5, True, "x", [], {}, [None], [1], ["x"], [[]], [{}], [{"address": 5}], {"address": []},
-            [{"address": "a", "port": -1}], [{"name": 3}], [{"name": "n", "function": 7}]]
+            [{"address": "a", "port": -1}], [{"name": 3}], [{"name": "n", "function": 7}], [{"id": 1498}]]
     for key in ("family", "summary", "yara_rule", "c2", "scan_receiver", "decoy_addresses", "credential_strings",
-                "notable_strings", "differences_from_stock_mirai", "attack_methods"):
+                "notable_strings", "differences_from_stock_mirai", "attack_methods", "mitre_attack"):
         for value in junk:
             verify({key: value}, evidence, sha, call=lambda *a: {})        # must not raise
     verify("not even an object", evidence, sha)
@@ -209,6 +231,11 @@ def demo() -> None:
     cited = verify({"attack_methods": [{"name": "a", "function": "0x401276"}, {"name": "b", "function": "FUN_00401000"}]},
                    evidence, sha, call=lambda tool, args: {a: table[a] for a in args["addrs"]})
     assert [c["ok"] for c in cited["checks"]] == [True, False], cited
+
+    # an ATT&CK id must be one MITRE lists; the name shown is MITRE's
+    mapped = verify({"mitre_attack": [{"id": "t1498.001", "evidence": "flood"}, "T9999", {"id": "T1498.001"}]}, evidence, sha)
+    assert [(c["value"], c["why"]) for c in mapped["checks"]] == [("T1498.001", ""), ("T9999", "no_technique")], mapped
+    assert mapped["report"]["mitre_attack"][0]["name"] == "Network Denial of Service: Direct Network Flood"
     print("verify ok")
 
 

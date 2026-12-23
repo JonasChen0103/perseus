@@ -27,3 +27,22 @@ flood, 2 DNS water-torture, 3 SYN flood, 4 ACK flood, 5 STOMP flood, 6 GRE IP fl
 Most forks keep the scheme and change only the key. Keys reported in public research include
 `0x54` (OWARI, JOSHO), `0x62` (Miori) and `0x04` (APEP). Others replace the cipher: V3G4 uses
 several XOR keys, hailBot and catDDoS use ChaCha20.
+
+## MITRE ATT&CK techniques that often apply
+
+Report one only when a tool result shows the behaviour named beside it.
+
+| ID | Technique | What shows it |
+|---|---|---|
+| T1110.001 | Brute Force: Password Guessing | a built-in list of user names and passwords tried against other devices |
+| T1078.001 | Valid Accounts: Default Accounts | those credentials are factory defaults (root, admin, vizxv, xc3511) |
+| T1046 | Network Service Discovery | a scanner that probes other hosts for an open telnet port |
+| T1027.013 | Obfuscated Files or Information: Encrypted/Encoded File | config strings stored XOR-encoded |
+| T1140 | Deobfuscate/Decode Files or Information | a routine that decodes those strings at run time |
+| T1095 | Non-Application Layer Protocol | the C2 connection is a raw TCP socket with the bot's own binary protocol |
+| T1498.001 | Network Denial of Service: Direct Network Flood | UDP, SYN, ACK, GRE or VSE flood code or strings |
+| T1499.002 | Endpoint Denial of Service: Service Exhaustion Flood | an HTTP flood |
+| T1059.004 | Command and Scripting Interpreter: Unix Shell | shell or busybox command strings the bot sends or runs |
+| T1105 | Ingress Tool Transfer | wget or tftp commands that fetch the bot onto a new device |
+| T1070.004 | Indicator Removal: File Deletion | the bot unlinks its own executable |
+| T1489 | Service Stop | it kills other processes, for example whatever holds the telnet or SSH port |
