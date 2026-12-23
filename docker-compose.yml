@@ -1,0 +1,45 @@
+name: perseus
+
+services:
+  # Touches sample bytes. No network, no host mounts, read-only root, nothing in /work can be executed.
+  worker:
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 8g
+    tmpfs:
+      - /work:rw,noexec,nosuid,nodev,size=3g,uid=10001,gid=10001,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=1g
+      - /var/tmp:rw,noexec,nosuid,nodev,size=1g
+    volumes:
+      - inbox:/inbox:ro
+      - cache:/cache
+      - ipc:/ipc
+    restart: unless-stopped
+
+  # Talks to the model and serves the viewer. Only ever sees text derived from the sample.
+  app:
+    build: { context: ., dockerfile: docker/app.Dockerfile }
+    ports: ["127.0.0.1:8765:8765"]
+    env_file:
+      - { path: .env, required: false }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+    volumes:
+      - inbox:/inbox
+      - ipc:/ipc
+      - ./runs:/runs
+      - ./skills:/app/skills:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: [worker]
+    restart: unless-stopped
+
+volumes:
+  inbox: {}
+  cache: {}
+  ipc: {}
