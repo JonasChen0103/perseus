@@ -1,12 +1,14 @@
 # App: agent loop + web UI. Has network (to reach the model), never sees sample bytes in the clear.
 
-# The viewer's typeface (JetBrains Mono, SIL Open Font License) is fetched once at build time and
-# served by the app itself, so the page makes no outside requests while it is open. Chinese text
-# uses the system's own font.
+# The viewer's typefaces (Chakra Petch and JetBrains Mono, SIL Open Font License) are fetched once at
+# build time and served by the app itself, so the page makes no outside requests while it is open.
+# Chinese text uses the system's own font.
 FROM node:22-alpine AS fonts
 WORKDIR /f
 COPY docker/fonts.sh .
-RUN npm install --no-audit --no-fund --loglevel=error @fontsource/jetbrains-mono@5.3.1 && sh fonts.sh
+RUN npm install --no-audit --no-fund --loglevel=error \
+      @fontsource/chakra-petch@5.3.1 @fontsource/jetbrains-mono@5.3.1 \
+ && sh fonts.sh
 
 FROM python:3.13-slim
 
