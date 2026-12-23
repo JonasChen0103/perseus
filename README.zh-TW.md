@@ -54,6 +54,8 @@ app 容器（有網路）                          worker 容器（沒有網路�
 | `ghidra_scripts/DumpProgram.java` | Ghidra headless 匯出腳本 |
 | `perseus/agent.py`、`tools.py`、`llm.py` | 執行迴圈、工具定義、OpenAI 相容的模型用戶端 |
 | `perseus/verify.py` | 報告驗證 |
+| `perseus/stix.py` | 把完成的分析匯出成 STIX 2.1 |
+| `perseus/attack.json` | MITRE ATT&CK 的技術編號和名稱，用來核對報告引用的編號 |
 | `perseus/pipeline.py` | 從樣本到報告的一次分析，過程寫成事件紀錄 |
 | `perseus/web.py`、`viewer.html` | 網頁後端（只用標準函式庫）和單頁的網頁介面 |
 | `perseus/fetch.py`、`census.py` | MalwareBazaar 下載，以及只跑確定性階段的批次普查 |
@@ -130,12 +132,23 @@ docker compose exec app python3 -m perseus.pipeline fixture-x64 zh
 # 普查：某個家族的近期樣本，只跑確定性階段，表格寫到 runs/
 docker compose exec app python3 -m perseus.census Mirai 30
 
+# 把完成的分析匯出成 STIX 2.1
+docker compose exec -T app python3 -m perseus.stix <run id> > report.stix.json
+
 # 直接呼叫 worker 的工具
 docker compose exec worker python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
 docker compose exec worker python3 -m perseus.client isolation
 ```
 
 在 Windows 的 Git Bash 裡要先執行 `export MSYS_NO_PATHCONV=1`，以 `/` 開頭的路徑才不會被改寫。
+
+## 報告格式與匯出
+
+畫面上的報告是 Perseus 自訂的版面，內容依「驗證得了什麼」來安排：家族和把握程度、摘要、網路指標、設定的加密方式、帳密字串、攻擊方式、ATT&CK 技術、和原版 Mirai 的差異，以及 YARA 規則，每個項目都附驗證標記。其中有兩個部分採用公開標準。
+
+模型會把分析結果對應到 MITRE ATT&CK Enterprise 的技術。Perseus 會拿每個編號和 MITRE 公布的清單（20.2 版）核對，畫面上顯示的也是 MITRE 的正式名稱；至於這項技術是否符合樣本的行為，和位址的角色一樣，屬於模型的判讀。
+
+報告欄右上角的「匯出 STIX 2.1」會把這次分析輸出成 STIX 2.1 bundle，內容包括帶 SHA-256 的檔案物件、惡意程式物件、每個通過驗證的 C2 和回報位址各一個指標、作為指標的 YARA 規則、每項技術各一個 attack pattern、記錄帳密字串的 note、它們之間的關聯，以及把全部串起來的 report 物件。只有通過驗證的項目會被匯出，誘餌位址不會。測試樣本和真實樣本的匯出結果都通過 OASIS `stix2-validator` 的嚴格模式檢查，也能被 `stix2` 函式庫讀入。
 
 ## 模型能呼叫的工具
 
@@ -190,6 +203,8 @@ worker 會從內部檢查這些條件，只要有一項不成立，就拒絕接�
 - 只能自動解開單一位元組 XOR 的設定表；使用多位元組金鑰、RC4 或 ChaCha20 的變種，只會回報觀察到的演算法，不會解密，模型自己用多位元組金鑰解出的字串也不會被報告採用
 - 檔案格式只處理 ELF，加殼只處理 UPX
 - 驗證能證明一個值存在於樣本中，但不能證明模型賦予它的角色，例如兩個位址中哪個是 C2、哪個是誘餌；角色的判斷是模型對程式碼的解讀，請對照它引用的函式自行確認
+- ATT&CK 編號只核對是否存在，這項技術是否真的符合樣本並不會檢查
+- STIX 匯出只帶 SHA-256，沒有 MD5 和 SHA-1
 - 結果好壞取決於模型，分析手冊給每次分析的預算是約 12 次工具呼叫
 
 ## 使用責任
@@ -201,6 +216,8 @@ worker 會從內部檢查這些條件，只要有一項不成立，就拒絕接�
 容器映像檔在建置時會安裝 Ghidra（Apache-2.0）、UPX（GPL-2.0-or-later）、7-Zip（LGPL）、YARA（BSD-3-Clause）和 OpenAI Python SDK（Apache-2.0），這個 repo 不散布其中任何一項。樣本則依 [MalwareBazaar](https://bazaar.abuse.ch/) 的使用條款取得。
 
 網頁介面用的字體（Chakra Petch 和 JetBrains Mono，皆採 SIL Open Font License 1.1）同樣在建置時下載，並由 app 自己提供，所以頁面開著的時候不會向外連線載入任何東西。
+
+`perseus/attack.json` 列出 MITRE ATT&CK Enterprise 20.2 的技術編號和名稱，取自 MITRE 公布的 STIX 資料。© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. 授權條款在 [`perseus/attack.LICENSE.txt`](perseus/attack.LICENSE.txt)。
 
 ## 背景
 

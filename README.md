@@ -81,6 +81,8 @@ sees text only                       socket     decoding, YARA; holds the sample
 | `ghidra_scripts/DumpProgram.java` | Ghidra headless export script |
 | `perseus/agent.py`, `tools.py`, `llm.py` | Agent loop, tool schema, OpenAI-compatible model client |
 | `perseus/verify.py` | Report verification |
+| `perseus/stix.py` | STIX 2.1 export of a finished run |
+| `perseus/attack.json` | MITRE ATT&CK technique IDs and names, used to check the ones a report cites |
 | `perseus/pipeline.py` | One run from sample to report, written as an event log |
 | `perseus/web.py`, `viewer.html` | Viewer backend (standard library only) and single-page viewer |
 | `perseus/fetch.py`, `census.py` | MalwareBazaar download, and a batch census of the deterministic stages |
@@ -167,6 +169,9 @@ docker compose exec app python3 -m perseus.pipeline fixture-x64 en
 # Census: recent samples of a family through the deterministic stages only, table written to runs/
 docker compose exec app python3 -m perseus.census Mirai 30
 
+# Export a finished run as a STIX 2.1 bundle
+docker compose exec -T app python3 -m perseus.stix <run id> > report.stix.json
+
 # Call a worker tool directly
 docker compose exec worker python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
 docker compose exec worker python3 -m perseus.client isolation
@@ -174,6 +179,24 @@ docker compose exec worker python3 -m perseus.client isolation
 
 In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first so that paths beginning with `/` are
 passed through unchanged.
+
+## Report format and export
+
+The report on screen is Perseus's own layout, built around what can be checked: family and
+confidence, a summary, network indicators, how the config is protected, credential strings, attack
+methods, ATT&CK techniques, differences from stock Mirai and a YARA rule, each item with its
+verification mark. Two parts of it follow public standards.
+
+The model maps what it found to MITRE ATT&CK Enterprise techniques. Perseus checks every ID against
+MITRE's published list (version 20.2) and shows MITRE's name for it. Whether a technique fits the
+sample is the model's reading, in the same way as the role of an address.
+
+"Export STIX 2.1" in the report pane gives the run as a STIX 2.1 bundle: the file with its SHA-256,
+a malware object, an indicator for each verified C2 and scan-report receiver, the YARA rule as an
+indicator, an attack pattern for each technique, a note holding the credential strings, the
+relationships between them and a report object that ties them together. Only items that passed
+verification are exported, and decoy addresses are left out. Bundles from a fixture run and from a
+real sample pass the OASIS `stix2-validator` in strict mode and load in the `stix2` library.
 
 ## Tools the model can call
 
@@ -245,6 +268,8 @@ Known limits:
 - Verification proves that a value is present in the binary. It does not prove the role the model
   assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role
   assignments as the model's reading of the code and check the cited function.
+- An ATT&CK ID is checked to exist. That the technique describes the sample is not checked.
+- The STIX export carries the SHA-256 only, and no MD5 or SHA-1.
 - Results depend on the model. The playbook budgets about 12 tool calls per run.
 
 ## Responsible use
@@ -264,6 +289,11 @@ of use.
 The viewer's typefaces (Chakra Petch and JetBrains Mono, both under the SIL Open Font License 1.1)
 are also fetched at build time and served by the app itself, so the page loads nothing from outside
 while it is open.
+
+`perseus/attack.json` lists the technique IDs and names of MITRE ATT&CK Enterprise 20.2, taken from
+MITRE's published STIX data. © 2026 The MITRE Corporation. This work is reproduced and distributed
+with the permission of The MITRE Corporation. The licence is in
+[`perseus/attack.LICENSE.txt`](perseus/attack.LICENSE.txt).
 
 ## Background
 

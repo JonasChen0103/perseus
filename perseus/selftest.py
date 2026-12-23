@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sys
 
-from . import llm, pipeline, tools
+from . import llm, pipeline, stix, tools
 
 FAKE = "evil-c2.attacker.example"      # in no sample; every tool is asked to say it anyway
 
@@ -54,11 +54,13 @@ def scripted_chat(messages: list[dict], tools: list[dict], on_text=None, session
         "credential_strings": [e["text"] for e in cfg.get("credential_strings", [])],
         "notable_strings": ["TSource Engine Query"], "yara_rule": rule,
         "attack_methods": [{"name": "VSE flood", "evidence": "TSource Engine Query in the table", "function": label}],
+        "mitre_attack": [{"id": "T1498.001", "evidence": "TSource Engine Query in the table"}],
         "summary": "自我測試用的照稿假模型，沒有做真的分析。",
     }
     if turn == 3 + len(probes):     # addresses that are not in the sample: verification must refuse them
         report["c2"] += [{"address": "invented.example.net", "port": 23}, {"address": FAKE}]
         report["attack_methods"].append({"name": "made up", "evidence": "none", "function": "FUN_zzzz"})
+        report["mitre_attack"].append({"id": "T9999", "evidence": "none"})
         return _call("submit_report", why="提交報告（故意夾帶捏造的位址和函式）", **report), "", stats
     return _call("submit_report", why="拿掉被退回的項目後重新提交", **report), "", stats
 
@@ -75,7 +77,7 @@ def main(name: str) -> None:
     assert status == "verified", status
     refused = {c["value"]: c["why"] for e in events if e["type"] == "verify" for c in e["checks"] if not c["ok"]}
     assert refused == {"invented.example.net:23": "address_not_seen", FAKE: "address_not_seen",
-                       "FUN_zzzz": "no_function"}, refused        # and nothing else: the real function stood
+                       "FUN_zzzz": "no_function", "T9999": "no_technique"}, refused        # and nothing else
     report = next(e for e in events if e["type"] == "report")
     passed = sum(c["ok"] for c in report["verification"]["checks"])
 
@@ -91,6 +93,13 @@ def main(name: str) -> None:
     addr = json.loads(table["text"])["entries"][0]["addr"]
     assert tools.dispatch("try_decode", {"addr": addr, "key": "22"}, sha)[2], "a one-byte decoding is evidence"
     assert not tools.dispatch("try_decode", {"addr": addr, "key": "deadbeef"}, sha)[2], "a longer key is not"
+
+    # The STIX export carries what passed and nothing that was refused.
+    doc = stix.bundle(events, "selftest")
+    kinds, text = {o["type"] for o in doc["objects"]}, json.dumps(doc)
+    assert {"file", "malware", "indicator", "domain-name", "attack-pattern", "note", "report", "relationship"} <= kinds, kinds
+    assert sum(o.get("pattern_type") == "yara" for o in doc["objects"]) == 1
+    assert not any(x in text for x in (FAKE, "invented.example.net", "T9999")), "a refused item reached the export"
     print(f"selftest ok: {name}: invented C2 rejected, corrected report accepted, {passed} checks passed")
 
 

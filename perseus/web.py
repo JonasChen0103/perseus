@@ -4,6 +4,7 @@ GET  /                      the viewer
 GET  /fonts/...             its fonts, self-hosted
 GET  /api/state             model, inbox files, past runs, the active run
 GET  /api/events?run=&since= events of one run from index `since`
+GET  /api/stix?run=         the verified part of a finished run as a STIX 2.1 bundle
 POST /api/run               {"source": "inbox"|"sha256", "value": ..., "lang": "zh"|"en"}  starts a run
 """
 from __future__ import annotations
@@ -16,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import client, llm, pipeline
+from . import client, llm, pipeline, stix
 
 PORT = 8765
 VIEWER = Path(__file__).with_name("viewer.html")
@@ -130,9 +131,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
-    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store") -> None:
+    def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-store", attachment: str = "") -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        if attachment:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -172,6 +175,14 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 since = 0
             self._json({"events": _events(q.get("run", [""])[0], since)})
+        elif url.path == "/api/stix":
+            run_id = parse_qs(url.query).get("run", [""])[0]
+            doc = stix.bundle(_events(run_id), run_id) if _RUN_ID.fullmatch(run_id) else None
+            if doc is None:
+                self._json({"error": "that run has no report"}, 404)
+            else:
+                self._send(200, json.dumps(doc, ensure_ascii=False, indent=1).encode(), "application/stix+json; version=2.1",
+                           attachment=f"perseus-{run_id}.stix.json")
         else:
             self._json({"error": "not found"}, 404)
 
