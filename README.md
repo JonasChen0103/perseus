@@ -1,83 +1,256 @@
 # Perseus
 
-AI 逆向分析師，專門分析 Mirai 家族的 IoT 惡意程式。給它一個樣本，它會自動脫殼、反編譯，由模型依分析手冊呼叫唯讀工具，產出一份每個數值都經過自動驗證的報告和 YARA 偵測規則。
+**English** | [繁體中文](README.zh-TW.md)
 
-Perseus 沒有直視梅杜莎，而是看盾牌上的倒影。這個工具也不執行惡意程式，只讀它的反編譯碼。
+Perseus is a static-analysis workstation for Linux malware of the Mirai family. You give it a
+sample. It unpacks and decompiles the sample in an isolated container, lets a language model
+investigate through a small set of read-only tools, and produces a report in which every indicator
+has been checked against what the tools actually returned.
 
-設計背景和取捨見 [PLAN.md](PLAN.md)。
+It is built to run on a self-hosted, open-weight model. Any OpenAI-compatible endpoint works,
+including LM Studio and Ollama.
 
-## 需要什麼
+Perseus in the myth looked at Medusa only in the reflection on his shield. This tool never runs a
+sample. It reads the decompiled code.
 
-- Docker Desktop
-- 一個 OpenAI 相容的模型端點（DeepSeek、LM Studio、Ollama 都可以）
+## What a run looks like
 
-## 啟動
+1. Intake. The file is identified as an ELF, checked for a packer, and unpacked. UPX is handled,
+   including builds whose UPX header was tampered with to defeat `upx -d`.
+2. Decompilation. Ghidra analyses the sample headless and exports its functions, strings,
+   cross-references and memory image.
+3. Investigation. The model follows an analysis playbook and decides which tools to call: extract
+   the config table, list hard-coded addresses, decompile a function, read bytes, test a decoding
+   key, test a detection rule.
+4. Verification. The model hands in a structured report. A value is accepted only if it appears
+   word for word in tool output from the same run, and a YARA rule only if it compiles, matches the
+   sample and matches none of about 400 clean binaries. A rejected report goes back to the model
+   with the list of unsupported items.
+5. Report. The viewer shows the trace, the evidence behind each step and the report, with every
+   item marked verified or unverified.
+
+If the model does not finish, the viewer shows what the deterministic extractor found on its own
+and says that no model interpreted it.
+
+## Design
+
+### Indicators must come from tool output
+
+A language model can produce a plausible C2 address that is in no part of the binary. Perseus
+accepts an indicator only when a tool returned it, so every value in a report is known to be in
+the sample.
+
+### Deterministic extraction first
+
+Stock Mirai and most forks store their config in a table obfuscated with a single-byte XOR.
+Perseus recovers that table by brute force over the memory image, with no model involved. The
+model handles what needs judgement: variants that keep their C2 outside the table, deciding which
+of several addresses the bot connects to, and explaining the result.
+
+### One family
+
+The playbook in [`skills/mirai`](skills/mirai) encodes how an analyst approaches Mirai. A narrow
+scope lets a mid-sized open-weight model do the job. Supporting another family means writing
+another playbook in the same Agent Skills format.
+
+### Confined samples
+
+Everything that touches sample bytes runs in a container with no network. The model, the web
+viewer and the downloader handle only text derived from the sample, or the encrypted archive as
+downloaded.
+
+## Architecture
+
+```
+app container (has network)                    worker container (no network)
+agent loop, viewer, model client   ── Unix ──▶  unpacking, Ghidra, byte reads,
+sees text only                       socket     decoding, YARA; holds the samples
+```
+
+| Path | Role |
+|---|---|
+| `perseus/worker.py` | Tool server inside the worker; the only code that reads sample bytes |
+| `perseus/intake.py` | ELF identification, UPX unpacking, repair of tampered UPX headers |
+| `perseus/mirai.py` | Deterministic config extraction (single-byte XOR brute force) |
+| `ghidra_scripts/DumpProgram.java` | Ghidra headless export script |
+| `perseus/agent.py`, `tools.py`, `llm.py` | Agent loop, tool schema, OpenAI-compatible model client |
+| `perseus/verify.py` | Report verification |
+| `perseus/pipeline.py` | One run from sample to report, written as an event log |
+| `perseus/web.py`, `viewer.html` | Viewer backend (standard library only) and single-page viewer |
+| `perseus/fetch.py`, `census.py` | MalwareBazaar download, and a batch census of the deterministic stages |
+| `skills/mirai/` | Analysis playbook and stock-Mirai reference |
+| `tests/fixture/` | Generator for benign test binaries that mimic Mirai's config layout |
+
+Each run is recorded in `runs/<id>/events.jsonl`. The viewer tails it live and can replay it
+later. Events carry data and codes instead of display text, so a run can be shown in either
+language.
+
+## Requirements
+
+- Docker Desktop, or Docker Engine with Compose v2
+- An OpenAI-compatible chat completions endpoint with tool calling
+- About 4 GB of disk for the images. The first build downloads Ghidra.
+
+## Quick start
 
 ```bash
-cp .env.example .env        # 填入模型端點和金鑰
+git clone https://github.com/JonasChen0103/perseus.git
+cd perseus
+cp .env.example .env          # set the model endpoint, see Configuration
 docker compose up -d --build
 ```
 
-打開 http://127.0.0.1:8765 。
+Open <http://127.0.0.1:8765>.
 
-第一次建置要下載 Ghidra，大約需要幾分鐘。
-
-## 放進樣本
-
-- 在網頁貼上 MalwareBazaar 的 SHA256（需要在 `.env` 設定 `ABUSE_CH_AUTH_KEY`）。
-- 或建立無害的測試樣本，它們只模仿 Mirai 設定表的結構，沒有任何網路或攻擊程式碼：
+To try it without real malware, build the test fixtures. They copy only the layout of Mirai's
+config table and credential list and contain no network or attack code:
 
 ```bash
 docker build -f docker/fixture.Dockerfile -t perseus-fixture .
 docker run --rm -v perseus_inbox:/out perseus-fixture
 ```
 
-## 常用指令
+Then pick `fixture-arm-upx-tampered` in the viewer.
+
+## Configuration
+
+Settings live in `.env`, which git ignores.
+
+| Variable | Meaning |
+|---|---|
+| `PERSEUS_BASE_URL` | Base URL of the endpoint, for example `http://host.docker.internal:1234/v1` for LM Studio on the same machine |
+| `PERSEUS_API_KEY` | Key or token for that endpoint, if it needs one |
+| `PERSEUS_MODEL` | Model name as the endpoint lists it |
+| `ABUSE_CH_AUTH_KEY` | Optional. Free key from <https://auth.abuse.ch/>, needed to download samples by SHA256 |
+| `PERSEUS_MAX_STEPS` | Maximum model turns per run. Default 30 |
+| `PERSEUS_CONTEXT_CHARS` | Conversation size, in characters, before old tool output is trimmed. Default 60000. Keep it under the model's context length at roughly 4 characters per token |
+| `PERSEUS_MAX_TOKENS` | Output limit per turn. Unset uses the endpoint's default |
+| `PERSEUS_TEMPERATURE` | Default 0.2 |
+| `PERSEUS_EXTRA_BODY` | Extra request fields as JSON, for provider-specific options |
+| `PERSEUS_ECHO_REASONING` | Set to `0` to stop sending `reasoning_content` back. Some thinking-mode APIs require it, which is why it is on by default |
+| `PERSEUS_SESSION_HEADER` | Name of a per-conversation header, for gateways that route by session |
+
+After editing `.env`, run `docker compose up -d`.
+
+## Using it
+
+**Viewer.** The start page lists the samples in quarantine and past runs. Click a sample to
+analyse it, or paste a SHA256 to download it from MalwareBazaar first. Click a past run to replay
+it. The interface switches between Traditional Chinese and English at any time. The language the
+model writes the report in is chosen before a run starts.
+
+**Command line.**
 
 ```bash
-# 不需要模型的端到端自我測試（worker、Ghidra、工具、驗證）
+# End-to-end self-test with a scripted stand-in for the model: worker, Ghidra, tools, verification
 docker compose exec app python3 -m perseus.selftest
 
-# 從命令列跑一次分析
-docker compose exec app python3 -m perseus.pipeline fixture-x64
+# One analysis; the second argument is the report language, zh or en
+docker compose exec app python3 -m perseus.pipeline fixture-x64 en
 
-# 普查：抓 30 個偵測名稱為 Mirai 的近期樣本，只跑確定性流程，結果寫到 runs/
+# Census: recent samples of a family through the deterministic stages only, table written to runs/
 docker compose exec app python3 -m perseus.census Mirai 30
 
-# 直接呼叫 worker 的工具
+# Call a worker tool directly
 docker compose exec worker python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
+docker compose exec worker python3 -m perseus.client isolation
 ```
 
-在 Windows 的 Git Bash 下，指令裡有 `/` 開頭的路徑時先執行 `export MSYS_NO_PATHCONV=1`。
+In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first so that paths beginning with `/` are
+passed through unchanged.
 
-換模型只要改 `.env` 再執行 `docker compose up -d`。
+## Tools the model can call
 
-## 架構
+All of them are read-only.
 
-```
-app 容器（有網路）                       worker 容器（沒有網路）
-執行迴圈、網頁、呼叫模型  ── Unix socket ──▶  脫殼、Ghidra、讀 bytes、解碼、規則比對
-只拿到文字                                 樣本只存在這裡
-```
-
-| 路徑 | 內容 |
+| Tool | Returns |
 |---|---|
-| `skills/mirai/` | 分析手冊（Agent Skills 格式）和原版 Mirai 對照 |
-| `perseus/worker.py` | worker 的工具伺服器 |
-| `perseus/intake.py` | 辨識、UPX 脫殼、被改過的 UPX header 修復 |
-| `perseus/mirai.py` | 確定性的設定表抽取（單一位元組 XOR 暴力搜尋） |
-| `ghidra_scripts/DumpProgram.java` | Ghidra 匯出腳本 |
-| `perseus/agent.py`、`tools.py`、`llm.py` | 執行迴圈、工具定義、模型用戶端 |
-| `perseus/verify.py` | 報告驗證 |
-| `perseus/web.py`、`viewer.html` | 網頁 |
-| `runs/` | 每次分析的事件紀錄，網頁可以重播（不進 git） |
+| `sample_info` | CPU, packer, sizes, memory layout |
+| `extract_config` | XOR key, decoded table, credential strings and the function that fills the table, or the reason extraction failed |
+| `network_indicators` | Plaintext addresses and IPv4 addresses hard-coded as constants, with the functions that use them |
+| `search_code` | Lines of decompiled code containing a substring |
+| `list_functions` | Functions ranked by size, callers, XOR loops, or repeated calls to one helper |
+| `decompile` | Decompiled C of one function |
+| `strings`, `xrefs` | Strings and cross-references |
+| `read_bytes` | Hexdump at an address |
+| `try_decode` | XOR-decoding of a byte range with a key the model proposes |
+| `check_rule` | Result of compiling a YARA rule and matching it against the sample and clean binaries |
+| `submit_report` | Verification result for the structured report |
 
-## 安全
+## Security model
 
-- 只做靜態分析，任何時候都不執行樣本。
-- worker 容器沒有網路、非 root、根檔案系統唯讀、不掛載主機目錄，工作目錄禁止執行。
-- 樣本以加密的 zip 進入 inbox volume，只在 worker 裡解開，不落在主機硬碟，不進 git。
-- 模型只有唯讀工具，樣本內的文字一律當資料。
-- 網頁只開在 `127.0.0.1`。
+Perseus performs static analysis only. Nothing in it executes a sample.
 
-這套隔離不涵蓋容器逃逸等級的攻擊，也不適用於動態分析。
+The worker container runs with:
+
+- no network (`network_mode: none`)
+- a non-root user, all capabilities dropped, `no-new-privileges`
+- a read-only root filesystem and no host mounts
+- a `noexec` work directory, the only place a sample exists in the clear, for the duration of the
+  Ghidra import
+- samples kept XOR-masked at rest, so no runnable malware sits on disk
+
+The worker verifies these conditions from the inside and refuses to ingest or analyse a sample if
+any of them fails. The viewer shows the result on its start page, and
+`python3 -m perseus.client isolation` prints it.
+
+On the networked side, the downloader stores the encrypted archive exactly as received and never
+opens it. The model has read-only tools and its output is never executed. The viewer listens on
+`127.0.0.1` only, rejects requests with a foreign `Host` header, and renders everything derived
+from a sample as text.
+
+What this does not cover:
+
+- A kernel or container-runtime escape. Containers are not a virtual machine boundary. For
+  hostile or unknown samples beyond commodity IoT malware, run the whole stack inside a dedicated
+  VM.
+- Dynamic analysis. Do not adapt this setup to execute samples.
+- Confidentiality towards the model provider. Decompiled code and strings are sent to the endpoint
+  you configure. Use a self-hosted model for samples that must not leave your network.
+
+## Status and limitations
+
+Measured on 30 recent MalwareBazaar samples whose signature is Mirai, covering ARM, MIPS, x86,
+x86-64, PowerPC, SPARC, SuperH and m68k:
+
+- All 30 were identified and decompiled. None was packed, so UPX handling has so far been
+  exercised only on the test fixtures.
+- 7 had an XOR-encrypted config table, which the deterministic extractor decoded. They were one
+  variant built for seven CPUs, and its table holds no C2 address.
+- 23 store their strings unencrypted. For these the extractor has nothing to decode and the model
+  works from plaintext strings and hard-coded addresses.
+
+Known limits:
+
+- Only single-byte XOR tables are decoded automatically. Variants using multi-byte keys, RC4 or
+  ChaCha20 are reported with the observed algorithm and left undecoded.
+- Only ELF samples and only UPX are handled.
+- Verification proves that a value is present in the binary. It does not prove the role the model
+  assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role
+  assignments as the model's reading of the code and check the cited function.
+- Results depend on the model. The playbook budgets about 12 tool calls per run.
+
+## Responsible use
+
+This is a tool for defensive research and teaching. It ships no malware. You are responsible for
+obtaining samples lawfully and for handling them according to the rules of your organisation and
+network. Indicators in a report describe the sample analysed and can be stale or shared with
+unrelated hosts, so confirm them before acting on them.
+
+## Third-party software
+
+The container images install Ghidra (Apache-2.0), UPX (GPL-2.0-or-later), 7-Zip (LGPL), YARA
+(BSD-3-Clause) and the OpenAI Python SDK (Apache-2.0) at build time. None of them is distributed in
+this repository. Samples are fetched from [MalwareBazaar](https://bazaar.abuse.ch/) under its terms
+of use.
+
+## Background
+
+Perseus began as a rework of an AIS3 2026 project that tried to reverse-engineer arbitrary malware
+with a fixed multi-stage pipeline. Review feedback was that the scope was too broad, so this
+version covers one family and replaces model-checks-model validation with checks against tool
+output.
+
+## License
+
+[MIT](LICENSE)
