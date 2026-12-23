@@ -5,14 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perseus</title>
 <style>
-  /* A reverse engineer's bench instrument: true black, flat colour, square corners, DIN numerals.
-     Colour is functional and shared by the byte map, the code and the report:
-     orange = where the model is working, yellow = addresses and numbers, blue = text and symbols,
-     violet = high bytes and keywords, red = hostile indicators and failures, green = proven. */
+  /* Black, white and grey. Two devices carry all the meaning that colour would:
+     inverse video (white block, black text) marks the row on screen and the hostile addresses,
+     and red appears only where something failed or could not be verified. */
   :root {
-    --k: #000; --l1: #0c0c0c; --l2: #171717; --sel: #1e1e1e; --rule: #2a2a2a; --rule2: #3d3d3d;
-    --fg: #efefef; --fg2: #a6a6a6; --fg3: #6a6a6a;
-    --or: #ff7a1a; --ye: #ffd23f; --bl: #4da3ff; --vi: #b48cff; --rd: #ff5a52; --gr: #35d07f;
+    --bg: #000; --ink: #fff; --t1: #e2e2e2; --t2: #9a9a9a; --t3: #5e5e5e; --rule: #262626; --faint: #161616; --hover: #121212;
+    --red: #ff3b30; --red-on-white: #c21507;
     --din: Bahnschrift, "DIN Alternate", "Microsoft JhengHei UI", "PingFang TC", sans-serif;
     --zh: "Microsoft JhengHei UI", "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", monospace;
@@ -20,162 +18,237 @@
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { height: 100%; }
-  html { font-size: 15px; }
-  body { margin: 0; display: flex; flex-direction: column; background: var(--k); color: var(--fg); font-family: var(--zh); line-height: 1.5; }
+  html { font-size: 16px; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--t1); font-family: var(--zh); line-height: 1.5; }
   button, select, input { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid var(--or); outline-offset: 1px; }
-  ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: var(--rule); } ::-webkit-scrollbar-thumb:hover { background: var(--rule2); }
-  ::selection { background: #7a3a0c; color: #fff; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: var(--rule); } ::-webkit-scrollbar-thumb:hover { background: var(--t3); }
+  ::selection { background: var(--ink); color: #000; }
 
-  /* ---- header: identity of the sample on the left, of the model on the right ---- */
-  #top { flex: none; display: flex; align-items: stretch; border-bottom: 1px solid var(--rule); }
-  .brand { display: flex; align-items: center; gap: .6rem; padding: 0 1.2rem 0 1rem; border-right: 1px solid var(--rule); }
-  .brand svg { width: 22px; height: 22px; } .arc { stroke: var(--rule2); } .arc.running { stroke: var(--or); } .arc.done { stroke: var(--gr); } .arc.failed { stroke: var(--rd); }
-  .brand b { font: 700 1.3rem/1 var(--din); font-stretch: 80%; letter-spacing: .14em; }
-  .brand i { font: 600 .72rem/1 var(--zh); font-style: normal; color: var(--or); border: 1px solid var(--or); padding: .18rem .35rem; }
-  .reads { display: flex; } .reads.right { margin-left: auto; }
-  .rd { padding: .5rem 1.1rem .55rem; border-left: 1px solid var(--rule); min-width: 0; } .reads:not(.right) .rd { border-left: 0; border-right: 1px solid var(--rule); }
-  .rd span { display: block; font-size: .7rem; color: var(--fg3); white-space: nowrap; }
-  .rd b { display: block; font: 500 1.02rem/1.35 var(--din); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 19rem; }
-  .rd b.hot { color: var(--or); font-weight: 600; } .rd b.ok { color: var(--gr); } .rd b.bad { color: var(--rd); }
-  .btn { border: 1px solid var(--rule2); background: var(--k); padding: .3rem .9rem; cursor: pointer; font-size: .9rem; }
-  .btn:hover:not(:disabled) { border-color: var(--fg2); } .btn:disabled { color: var(--fg3); cursor: default; }
-  .btn.go { background: var(--or); border-color: var(--or); color: #000; font-weight: 700; } .btn.go:hover:not(:disabled) { background: #ff9240; border-color: #ff9240; }
-  #new { border: 0; border-left: 1px solid var(--rule); padding: 0 1.3rem; }
+  /* ---- status line: the sample on the left, the model on the right ---- */
+  #top { flex: none; display: flex; align-items: baseline; gap: 1.5rem; padding: .6rem 1rem .55rem; border-bottom: 1px solid var(--rule); font: 500 .98rem var(--din); white-space: nowrap; }
+  #top b.brand { font: 700 1.2rem var(--din); color: var(--ink); letter-spacing: .05em; }
+  #facts { display: flex; gap: 1.4rem; min-width: 0; overflow: hidden; color: var(--ink); }
+  .right { margin-left: auto; display: flex; align-items: baseline; gap: 1.4rem; }
+  .seg i { font-style: normal; color: var(--t2); margin-right: .45em; font-family: var(--zh); font-size: .9rem; }
+  .seg b { color: var(--ink); font-weight: 600; }
+  #status { padding: .05rem .6rem; font-family: var(--zh); font-weight: 700; }
+  #status.ok { background: var(--ink); color: #000; } #status.bad { background: var(--red); color: #000; }
+  #status.run::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-right: .5em; background: var(--ink); animation: blink 1s steps(2, start) infinite; }
+  @keyframes blink { to { visibility: hidden; } }
+  .link { border: 0; background: none; padding: 0; cursor: pointer; color: var(--t2); font-family: var(--zh); font-size: .92rem; }
+  .link:hover { color: var(--ink); } .link.on { color: var(--ink); text-decoration: underline; text-underline-offset: .3em; }
+  .btn { border: 1px solid var(--ink); background: var(--bg); color: var(--ink); padding: .32rem .95rem; cursor: pointer; font-family: var(--zh); }
+  .btn:hover:not(:disabled) { background: var(--ink); color: #000; } .btn:disabled { border-color: var(--t3); color: var(--t3); cursor: default; }
 
-  /* ---- byte map: the sample itself, and where in it the model is reading ---- */
+  /* ---- byte map: the sample itself, and where in it the model has read ---- */
   #map { flex: none; border-bottom: 1px solid var(--rule); }
-  #map h2 { margin: 0; height: 1.7rem; display: flex; align-items: center; padding: 0 .95rem; font: 600 .78rem var(--zh); color: var(--fg2); letter-spacing: .1em; }
-  .mapbox { position: relative; height: 88px; }
+  #map header { display: flex; align-items: baseline; gap: 1.5rem; padding: .45rem 1rem 0; }
+  #map h2, .pane h2 { margin: 0; font: 700 .98rem var(--zh); color: var(--ink); white-space: nowrap; }
+  .legend { margin-left: auto; display: flex; gap: 1.2rem; font-size: .82rem; color: var(--t2); }
+  .legend i { display: inline-block; width: .65em; height: .65em; margin-right: .4em; }
+  .mapbox { position: relative; height: 92px; }
   #mapc { display: block; width: 100%; height: 100%; }
-  #maphint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--fg3); font-size: .86rem; }
-  .legend { margin-left: auto; display: flex; gap: 1.1rem; font-size: .72rem; font-weight: 400; letter-spacing: 0; }
-  .legend i { display: inline-block; width: 9px; height: 9px; margin-right: .35rem; vertical-align: -1px; }
+  #maphint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--t3); font-size: .92rem; }
 
   /* ---- three panes: what was done, what was seen, what was concluded ---- */
-  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 25rem minmax(0, 1fr) 31rem; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 26rem minmax(0, 1fr) 31rem; }
   .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--rule); } .pane:last-child { border-right: 0; }
-  .pane > h2 { flex: none; margin: 0; height: 2rem; display: flex; align-items: center; gap: .8rem; padding: 0 .95rem; border-bottom: 1px solid var(--rule); font: 600 .78rem var(--zh); color: var(--fg2); letter-spacing: .1em; }
-  .pane > h2 span { flex: none; white-space: nowrap; }
-  .pane > h2 code { font: .78rem var(--mono); color: var(--ye); letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pane > h2 button { margin-left: auto; border: 0; background: none; color: var(--or); cursor: pointer; font-size: .78rem; letter-spacing: 0; }
+  .pane > header { flex: none; display: flex; align-items: baseline; gap: .9rem; padding: .55rem 1rem .5rem; border-bottom: 1px solid var(--rule); min-width: 0; }
+  .pane > header code { font: .82rem var(--mono); color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pane > header .link { margin-left: auto; flex: none; }
   .body { flex: 1; min-height: 0; overflow: auto; }
-  .empty { padding: 1rem .95rem; color: var(--fg3); font-size: .9rem; max-width: 34em; }
+  .empty { margin: 0; padding: .9rem 1rem; color: var(--t2); max-width: 36em; }
 
   #trace { list-style: none; margin: 0; padding: 0; }
-  #trace li { display: grid; grid-template-columns: 2.9rem 1.7rem minmax(0, 1fr); column-gap: .5rem; padding: .55rem .9rem .6rem .7rem; border-bottom: 1px solid var(--l2); border-left: 3px solid transparent; }
-  #trace li.pick { cursor: pointer; } #trace li.pick:hover { background: var(--l1); } #trace li.sel { background: var(--sel); border-left-color: var(--or); }
-  #trace .t { font: .8rem/1.6 var(--din); color: var(--fg3); font-variant-numeric: tabular-nums; }
-  #trace .n { font: 700 .86rem/1.5 var(--din); color: var(--or); }
-  #trace li.stage .n::before { content: ""; display: inline-block; width: 8px; height: 8px; background: var(--rule2); }
-  #trace li.stage.running .n::before { background: var(--or); animation: blink 1s steps(2, start) infinite; }
-  #trace li.stage.done .n::before { background: var(--gr); } #trace li.stage.failed .n::before { background: var(--rd); }
-  @keyframes blink { to { visibility: hidden; } }
-  #trace .head { font-weight: 600; overflow-wrap: anywhere; } #trace .head code { font: .78rem var(--mono); color: var(--ye); font-weight: 400; margin-left: .5rem; }
-  #trace .why { color: var(--fg2); font-size: .88rem; overflow-wrap: anywhere; }
-  #trace .out { font-size: .82rem; color: var(--fg3); overflow-wrap: anywhere; } #trace .out.ok { color: var(--fg2); } #trace .out.bad { color: var(--rd); } #trace .out.good { color: var(--gr); }
-  #trace li.note .n { color: var(--fg3); font-weight: 400; } #trace li.note .head { font-weight: 400; color: var(--fg2); font-size: .9rem; }
-  #trace li.fail .head { color: var(--rd); }
+  #trace li { display: grid; grid-template-columns: 2.9rem 1.8rem minmax(0, 1fr); column-gap: .6rem; padding: .5rem 1rem .55rem; }
+  #trace li.pick { cursor: pointer; } #trace li.pick:hover { background: var(--hover); }
+  #trace .t { font: .86rem/1.75 var(--din); color: var(--t3); font-variant-numeric: tabular-nums; }
+  #trace .n { font: 700 .98rem/1.55 var(--din); color: var(--ink); font-variant-numeric: tabular-nums; }
+  #trace li.stage .n::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border: 1px solid var(--t3); }
+  #trace li.stage.running .n::before { background: var(--ink); border-color: var(--ink); animation: blink 1s steps(2, start) infinite; }
+  #trace li.stage.done .n::before { background: var(--ink); border-color: var(--ink); } #trace li.stage.failed .n::before { background: var(--red); border-color: var(--red); }
+  #trace .head { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; } #trace .head code { font: .8rem var(--mono); color: var(--t2); font-weight: 400; margin-left: .55rem; }
+  #trace .why { overflow-wrap: anywhere; font-size: .94rem; } #trace .out { font-size: .88rem; color: var(--t2); overflow-wrap: anywhere; } #trace .out.bad { color: var(--red); }
+  #trace li.note .head { font-weight: 400; color: var(--t1); font-size: .94rem; } #trace li.fail .head { color: var(--red); }
+  #trace li.sel, #trace li.sel:hover { background: var(--ink); }
+  #trace li.sel :is(.t, .n, .head, .head code, .why, .out) { color: #000; } #trace li.sel :is(.out.bad, .fail .head) { color: var(--red-on-white); }
 
   /* evidence */
-  .sec { padding: .7rem .95rem .2rem; font: 600 .74rem var(--zh); color: var(--fg3); letter-spacing: .1em; }
-  .kv { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1.2rem; padding: .7rem .95rem; font-size: .88rem; } .kv dt { color: var(--fg3); } .kv dd { margin: 0; font-family: var(--mono); font-size: .82rem; overflow-wrap: anywhere; }
-  table { width: 100%; border-collapse: collapse; font-size: .84rem; }
-  th { text-align: left; font: 600 .7rem var(--zh); color: var(--fg3); letter-spacing: .08em; padding: .35rem .95rem; border-bottom: 1px solid var(--rule); position: sticky; top: 0; background: var(--k); white-space: nowrap; }
-  td { padding: .3rem .95rem; border-bottom: 1px solid var(--l2); vertical-align: top; overflow-wrap: anywhere; }
-  td.m, .m { font-family: var(--mono); font-size: .8rem; } td.a { font-family: var(--mono); font-size: .8rem; color: var(--ye); white-space: nowrap; } td.d { color: var(--fg2); } td.r { text-align: right; font-family: var(--din); font-variant-numeric: tabular-nums; }
-  tr.net td.m { color: var(--rd); } tr.dim td { color: var(--fg3); } tr.act { cursor: pointer; } tr.act:hover td { background: var(--l1); }
-  .code { margin: 0; padding: .6rem 0 1.2rem; font: .8rem/1.55 var(--mono); counter-reset: ln; }
-  .code div { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); column-gap: .9rem; padding-right: .95rem; } .code div::before { counter-increment: ln; content: counter(ln); text-align: right; color: var(--rule2); user-select: none; }
+  h3 { margin: 0; padding: 1rem 1rem .35rem; font: 700 .98rem var(--zh); color: var(--ink); } h3 small { font-weight: 400; color: var(--t2); font-size: .88rem; margin-left: .7em; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1.4rem; margin: 0; padding: .8rem 1rem .4rem; } .kv dt { color: var(--t2); } .kv dd { margin: 0; font: .86rem/1.75 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  th { text-align: left; font-weight: 400; color: var(--t2); padding: .35rem 1rem; border-bottom: 1px solid var(--rule); position: sticky; top: 0; background: var(--bg); white-space: nowrap; }
+  td { padding: .28rem 1rem; border-bottom: 1px solid var(--faint); vertical-align: top; overflow-wrap: break-word; }
+  td.yes, td.no, td.nw { white-space: nowrap; }
+  td.m { font: .84rem/1.7 var(--mono); color: var(--ink); } td.a { font: .84rem/1.7 var(--mono); white-space: nowrap; } td.d { color: var(--t2); } td.r { text-align: right; font-family: var(--din); font-variant-numeric: tabular-nums; }
+  tr.dim td, tr.dim td.m { color: var(--t3); } tr.act { cursor: pointer; } tr.act:hover td { background: var(--hover); color: var(--ink); }
+  .yes { color: var(--ink); } .no { color: var(--red); }
+  .code { margin: 0; padding: .6rem 0 1.2rem; font: .84rem/1.6 var(--mono); color: #b4b4b4; counter-reset: ln; }
+  .code div { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); column-gap: 1rem; padding-right: 1rem; } .code div::before { counter-increment: ln; content: counter(ln); text-align: right; color: #3d3d3d; user-select: none; }
   .code div > span { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .c-com { color: var(--fg3); } .c-str { color: var(--gr); } .c-num { color: var(--ye); } .c-sym { color: var(--bl); } .c-kw { color: var(--vi); }
-  .hex { margin: 0; padding: .6rem .95rem 1rem; font: .8rem/1.6 var(--mono); white-space: pre; overflow-x: auto; }
-  .hex .ad { color: var(--ye); } .hex .z { color: var(--rule2); } .hex .p { color: var(--bl); } .hex .h { color: var(--vi); } .hex .as { color: var(--fg2); }
-  .raw { margin: 0; padding: .7rem .95rem; font: .8rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg2); }
-  .say { padding: .8rem .95rem; white-space: pre-wrap; overflow-wrap: anywhere; } .think { padding: 0 .95rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg3); font-size: .86rem; }
-  .yes { color: var(--gr); } .no { color: var(--rd); }
-  .launch { padding: .8rem .95rem .2rem; display: flex; gap: .5rem; max-width: 46rem; }
-  .launch input { flex: 1; min-width: 0; background: var(--k); border: 1px solid var(--rule2); padding: .35rem .6rem; font: .82rem var(--mono); } .launch input::placeholder { font-family: var(--zh); color: var(--fg3); }
-  select { background: var(--k); border: 1px solid var(--rule2); padding: .1rem .3rem; font-size: .78rem; letter-spacing: 0; } .sec select { margin-left: .9rem; }
-  #notice { padding: .2rem .95rem; color: var(--rd); font-size: .86rem; } #notice:empty { display: none; }
+  .c-com { color: var(--t3); } .c-str { color: var(--ink); font-style: italic; } .c-num { color: var(--ink); } .c-sym { color: var(--ink); } .c-kw { color: var(--ink); font-weight: 700; }
+  .hex { margin: 0; padding: .6rem 1rem 1rem; font: .84rem/1.65 var(--mono); white-space: pre; overflow-x: auto; color: var(--t2); }
+  .hex .ad { color: var(--t3); } .hex .z { color: #333; } .hex .p { color: var(--ink); }
+  .raw { margin: 0; padding: .8rem 1rem; font: .84rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .say { padding: .9rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); max-width: 46em; } .think { padding: 0 1rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--t2); font-size: .92rem; max-width: 46em; }
+  .launch { padding: .9rem 1rem .3rem; display: flex; gap: .6rem; max-width: 48rem; }
+  .launch input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--t3); padding: .35rem .65rem; font: .86rem var(--mono); color: var(--ink); } .launch input::placeholder { font-family: var(--zh); color: var(--t3); } .launch input:focus { border-color: var(--ink); outline: 0; }
+  .opts { padding: .1rem 1rem .2rem; display: flex; flex-wrap: wrap; gap: .3rem 1.8rem; color: var(--t2); font-size: .92rem; } .opts .link { font-size: inherit; margin-left: .7em; }
+  select { background: var(--bg); border: 1px solid var(--t3); padding: .05rem .3rem; font-size: .86rem; color: var(--t1); }
+  #notice { padding: .2rem 1rem; color: var(--red); } #notice:empty { display: none; }
 
   /* report */
   #rep { padding-bottom: 2.5rem; }
-  .verdict { margin: 0; padding: 1rem .95rem .1rem; font: 700 1.75rem/1.25 var(--zh); } .verdict small { font: 400 .82rem var(--zh); color: var(--fg2); margin-left: .7rem; }
-  .summary { margin: 0; padding: .45rem .95rem .9rem; color: #d2d2d2; line-height: 1.75; }
-  .creds { padding: .3rem .95rem .5rem; font: .82rem/1.5 var(--mono); display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; } .creds s { color: var(--rd); }
-  .find { padding: .5rem .95rem .55rem; border-bottom: 1px solid var(--l2); } .find .top { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto; gap: .8rem; align-items: baseline; }
-  .find .role { color: var(--fg2); font-size: .82rem; } .find .val { font: 600 1.02rem var(--mono); color: var(--rd); overflow-wrap: anywhere; } .find .top > :last-child { font-size: .82rem; white-space: nowrap; }
-  .find.decoy .val { color: var(--fg3); text-decoration: line-through; } .find.method .val { font: 600 .95rem var(--zh); color: var(--fg); } .find.method .role { font: .78rem var(--mono); color: var(--ye); }
-  .find .why { margin: .2rem 0 0 5.4rem; color: var(--fg2); font-size: .84rem; overflow-wrap: anywhere; }
-  .line { padding: .3rem .95rem .6rem; font-size: .88rem; overflow-wrap: anywhere; } .plain { margin: 0; padding: .2rem .95rem .6rem 2.1rem; font-size: .88rem; color: #d2d2d2; } .plain li { margin: .15rem 0; }
-  .tally { margin: 1.2rem .95rem 0; padding-top: .8rem; border-top: 1px solid var(--rule); }
-  .tally b { font: 600 2rem/1 var(--din); font-variant-numeric: tabular-nums; } .tally b i { font-style: normal; color: var(--fg3); font-weight: 400; } .tally span { display: block; color: var(--fg2); font-size: .82rem; margin-top: .3rem; }
-  .cells { display: flex; gap: 2px; margin: .6rem 0 .1rem; } .cells i { flex: 1; height: 10px; background: var(--gr); max-width: 22px; } .cells i.no { background: var(--rd); }
+  .verdict { margin: 0; padding: 1rem 1rem 0; font: 700 1.9rem/1.25 var(--zh); color: var(--ink); } .verdict small { font: 400 .95rem var(--zh); color: var(--t2); margin-left: .8rem; }
+  .summary { margin: 0; padding: .5rem 1rem .3rem; line-height: 1.8; }
+  .find { padding: .45rem 1rem .5rem; } .find .top { display: grid; grid-template-columns: 4.8rem minmax(0, 1fr) auto; gap: .8rem; align-items: baseline; }
+  .find .role { color: var(--t2); } .find .val { overflow-wrap: anywhere; } .find .val span { font: 700 .92rem/1.6 var(--mono); background: var(--ink); color: #000; padding: .08rem .45rem; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .find.decoy .val span { background: none; color: var(--t2); font-weight: 400; padding: 0; text-decoration: line-through; }
+  .find.method .val span { background: none; color: var(--ink); padding: 0; font-family: var(--zh); } .find.method .role { font: .84rem var(--mono); }
+  .find .top > :last-child { white-space: nowrap; font-size: .92rem; } .find .why { margin: .25rem 0 0 5.6rem; color: var(--t2); font-size: .9rem; overflow-wrap: anywhere; }
+  .creds { padding: .15rem 1rem .4rem; font: .86rem/1.6 var(--mono); color: var(--ink); display: flex; flex-wrap: wrap; gap: .2rem 1.3rem; } .creds s { color: var(--red); }
+  .line { padding: .1rem 1rem .4rem; overflow-wrap: anywhere; } .line.m { font: .86rem/1.7 var(--mono); color: var(--ink); } .plain { margin: 0; padding: .1rem 1rem .4rem 2.3rem; } .plain li { margin: .2rem 0; }
+  .tally { margin: 1.6rem 1rem 0; padding-top: 1rem; border-top: 1px solid var(--rule); }
+  .tally b { font: 700 2.4rem/1 var(--din); color: var(--ink); font-variant-numeric: tabular-nums; } .tally b i { font-style: normal; color: var(--t3); font-weight: 400; } .tally span { display: block; color: var(--t2); font-size: .92rem; margin-top: .45rem; }
+  .cells { display: flex; gap: 2px; margin-top: .7rem; } .cells i { flex: 1; height: 9px; background: var(--ink); max-width: 20px; } .cells i.no { background: var(--red); }
 
-  @media (max-width: 1250px) { html, body { height: auto; } body { display: block; } #top { flex-wrap: wrap; } main { display: block; } .pane { border-right: 0; border-bottom: 1px solid var(--rule); } .body { overflow: visible; } .legend { display: none; } }
+  @media (max-width: 1280px) { html, body { height: auto; } body { display: block; } #top { flex-wrap: wrap; white-space: normal; } #facts { flex-wrap: wrap; } main { display: block; } .pane { border-right: 0; border-bottom: 1px solid var(--rule); } .body { overflow: visible; } .legend { display: none; } }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
 </head>
 <body>
 
-<header id="top">
-  <div class="brand">
-    <svg viewBox="0 0 24 24" role="img" aria-label="階段進度"><g transform="rotate(-90 12 12)" fill="none" stroke-width="3">
-      <circle class="arc" data-stage="fetch"  cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-.75"/>
-      <circle class="arc" data-stage="intake" cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-14.89"/>
-      <circle class="arc" data-stage="ghidra" cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-29.03"/>
-      <circle class="arc" data-stage="ai"     cx="12" cy="12" r="9" stroke-dasharray="12.6 43.95" stroke-dashoffset="-43.17"/></g></svg>
-    <b>PERSEUS</b><i id="replay-tag" hidden>重播</i>
+<div id="top">
+  <b class="brand">PERSEUS</b>
+  <div id="facts"></div>
+  <div class="right">
+    <span class="seg"><i data-t="hdr_model"></i><b id="model"></b></span>
+    <span class="seg"><i data-t="hdr_at"></i><span id="endpoint"></span></span>
+    <span class="seg" id="speed-seg" hidden><span id="speed"></span> tok/s</span>
+    <span class="seg" id="clock"></span>
+    <span id="status"></span>
+    <span><button class="link" id="lang-zh">中文</button> <button class="link" id="lang-en">English</button></span>
+    <button class="link" id="new" hidden data-t="new"></button>
   </div>
-  <div class="reads" id="facts"></div>
-  <div class="reads right">
-    <div class="rd"><span>模型</span><b class="hot" id="model">未設定</b></div>
-    <div class="rd"><span>運算位置</span><b id="endpoint">—</b></div>
-    <div class="rd"><span>每秒 token</span><b id="speed">—</b></div>
-    <div class="rd"><span>經過時間</span><b id="clock">—</b></div>
-    <div class="rd"><span>狀態</span><b id="status">待命</b></div>
-  </div>
-  <button class="btn" id="new" hidden>新分析</button>
-</header>
+</div>
 
 <section id="map">
-  <h2>樣本的位元組分佈
+  <header><h2 data-t="title_map"></h2>
     <div class="legend" id="legend" hidden>
-      <span><i style="background:var(--bl)"></i>可列印文字</span><span><i style="background:#777"></i>其他低位元組</span><span><i style="background:var(--vi)"></i>高位元組</span>
-      <span><i style="background:var(--ye)"></i>加密設定表的位置</span><span><i style="background:var(--or)"></i>模型讀過和正在讀的位置</span>
-    </div>
-  </h2>
-  <div class="mapbox"><canvas id="mapc"></canvas><div id="maphint">開始分析後，這裡會畫出樣本的每個區段由哪種位元組組成，並標出模型正在讀的位置。</div></div>
+      <span><i style="background:#fff"></i><span data-t="lg_text"></span></span><span><i style="background:#8c8c8c"></i><span data-t="lg_low"></span></span><span><i style="background:#454545"></i><span data-t="lg_high"></span></span>
+    </div></header>
+  <div class="mapbox"><canvas id="mapc"></canvas><div id="maphint" data-t="map_hint"></div></div>
 </section>
 
 <main>
-  <section class="pane"><h2>過程</h2><div class="body" id="trace-body"><p class="empty" id="trace-empty">還沒有開始分析。</p><ol id="trace"></ol></div></section>
-  <section class="pane"><h2><span id="ev-title">樣本</span><code id="ev-cmd"></code><button id="latest" hidden>回到最新一步</button></h2><div class="body" id="ev"></div></section>
-  <section class="pane"><h2>報告</h2><div class="body" id="rep"><p class="empty">模型交出報告後，每個數值都會標示有沒有通過自動驗證。通過的意思是：這個值逐字出現在工具的輸出裡，或規則實際命中了樣本。</p></div></section>
+  <section class="pane"><header><h2 data-t="title_trace"></h2></header><div class="body"><p class="empty" id="trace-empty" data-t="trace_empty"></p><ol id="trace"></ol></div></section>
+  <section class="pane"><header><h2 id="ev-title"></h2><code id="ev-cmd"></code><button class="link" id="latest" hidden data-t="latest"></button></header><div class="body" id="ev"></div></section>
+  <section class="pane"><header><h2 data-t="title_report"></h2></header><div class="body" id="rep"></div></section>
 </main>
 
 <script>
 "use strict";
 // Everything that comes from a sample or from the model is untrusted. It reaches the page only as
 // text nodes (el() uses textContent); nothing here ever assigns innerHTML.
+
+/* ---------- words, in both languages ---------- */
+const L = {
+zh: {
+  title_trace: "過程", title_evidence: "證據", title_samples: "樣本", title_report: "報告", title_map: "樣本的位元組分佈", title_note: "模型的說明",
+  trace_empty: "還沒開始分析。", report_empty: "還沒有報告。「已驗證」表示這個值逐字出現在工具的輸出中，偵測規則則是實際命中了樣本。",
+  map_hint: "分析開始後，這裡會畫出樣本各區段的位元組組成，以及模型讀過的位置。", lg_text: "可列印文字", lg_low: "其他低位元組", lg_high: "高位元組", map_table: "設定表",
+  status_idle: "待命", status_prep: "準備中", status_verified: "通過驗證", status_unverified: "有未驗證項目", status_failed: "未完成", status_running: "進行中", replay: "重播",
+  stage_fetch: "下載樣本", stage_intake: "辨識與脫殼", stage_ghidra: "反編譯", stage_ai: "模型分析",
+  hdr_model: "模型", hdr_at: "位於", new: "新分析", latest: "回到最新一步",
+  packer_none: "未加殼", packer_upx: "UPX，已解開", upx_fixed_hdr: "UPX，已修復並解開", packer_upx_fixed: "UPX，header 被改過，已修復並解開", packer_other: "{0}，已解開", n_functions: "{0} 個函式", n_bytes: "{0} 位元組", bits: "{0} 位元", big: "大端序", little: "小端序",
+  d_fetch: "來自 MalwareBazaar", d_ghidra: "{0} 個函式，{1} 秒", d_ghidra_cached: "{0} 個函式，沿用先前的分析", d_no_report: "模型沒有在步數上限內交出報告",
+  p_decrypt: "解開壓縮檔", p_identify: "辨識檔案並檢查有沒有加殼", p_ghidra: "Ghidra 分析並反編譯中，{0} 秒",
+  tool_sample_info: "查看樣本資訊", tool_extract_config: "抽取設定表", tool_network_indicators: "找出網路位址", tool_search_code: "搜尋反編譯碼", tool_list_functions: "列出函式", tool_decompile: "反編譯函式",
+  tool_strings: "搜尋字串", tool_xrefs: "查交互參照", tool_read_bytes: "讀取位元組", tool_try_decode: "嘗試解碼", tool_check_rule: "測試偵測規則", tool_submit_report: "提交報告",
+  dg_running: "執行中", dg_info: "{0} {1} 位元，{2} 個函式", dg_cfg: "金鑰 {0}，{1} 筆設定", dg_cfg_creds: "，{0} 個帳密字串", dg_cfg_plain: "字串沒有加密，沒有表可解", dg_cfg_none: "找不到加密的設定表",
+  dg_net: "{0} 個明文位址，{1} 個寫死的 IP", dg_funcs: "列出 {0} 個，共 {1} 個函式", dg_decomp: "函式 {0}，{1} 位元組", dg_part: "，只顯示前段", dg_strings: "{0} 個字串符合", dg_xrefs: "{0} 個函式引用它", dg_search: "{0} 行符合",
+  dg_read: "讀了 {0} 位元組", dg_decode: "可讀比例 {0}%，解出 {1} 個字串", dg_rule_bad: "規則無法編譯", dg_rule_ok: "命中樣本，{0} 個乾淨檔案沒有誤判", dg_rule_hit: "命中樣本", dg_rule_miss: "沒有命中樣本", dg_rule_fp: "，誤判 {0} 個",
+  dg_verify_ok: "自動驗證第 {0} 次：{1} 項全部通過", dg_verify_bad: "自動驗證第 {0} 次：退回 {1} 項，共 {2} 項", abort: "分析中止：{0}",
+  ev_running: "工具執行中。", k_function: "函式", k_size: "大小", k_callers: "被誰呼叫", k_callees: "呼叫了", k_key: "金鑰", k_ratio: "可讀比例", h_decoded: "解出的字串", h_bytes: "解碼後的位元組",
+  k_result: "結果", k_reason: "說明", k_seen: "看到的字串", k_algo: "演算法", k_tablefn: "填表的函式", k_credfn: "登記帳密的函式", k_note: "備註", plaintext: "字串沒有加密", notfound: "找不到",
+  h_entries: "解出的設定", h_creds: "帳號與密碼字串", h_others: "其他解得出來的片段", others_note: "多半是巧合", count: "共 {0} 筆",
+  th_addr: "位址", th_kind: "種類", th_text: "內容", th_port: "埠", h_plain: "明文的位址字串", h_const: "寫死在程式碼裡的 IPv4", th_usedby: "使用它的函式", th_ip: "IP", th_const: "常數", th_fn: "函式", th_code: "程式碼", dns: "公用 DNS",
+  th_calledby: "被呼叫", th_calls: "呼叫", th_trait: "特徵", tr_xor: "有 XOR 迴圈", tr_repeat: "重複呼叫 {0}", k_addr: "位址", k_refby: "引用它的函式", k_callby: "呼叫它的函式", none: "沒有",
+  k_compile: "編譯", ok: "成功", fail: "失敗", k_match: "命中樣本", yes: "是", no: "否", k_clean: "比對的乾淨檔案", k_fp: "誤判", h_rule: "規則", k_cpu: "處理器", k_packer: "加殼", k_strings: "字串",
+  h_blocks: "記憶體區段", th_name: "名稱", th_start: "起點", th_size: "大小", th_perm: "權限", th_check: "驗證", th_class: "類別", th_value: "值", th_why: "原因", pass: "通過", reject: "退回", h_think: "推理過程", think_note: "節錄",
+  kind_domain: "網域", kind_ipv4: "IP", kind_path: "路徑", kind_text: "字串",
+  fam_mirai: "Mirai 殭屍網路", "fam_mirai-variant": "Mirai 的變種", "fam_not-mirai": "不是 Mirai", fam_unknown: "無法判定家族", conf_high: "把握高", conf_medium: "把握中等", conf_low: "把握低",
+  h_net: "網路指標", role_c2: "C2", role_scan_receiver: "回報位址", role_decoy: "誘餌", h_enc: "設定的加密方式", h_creds_r: "內建的帳號與密碼字串", h_strings_r: "其他解出的字串", all_ok: "{0} 個全部已驗證", some_bad: "{0} 個裡有 {1} 個未驗證，已劃掉",
+  h_attacks: "攻擊方式", h_diff: "和原版 Mirai 的差異", h_yara: "偵測規則", verified: "已驗證", unverified: "未驗證", rule_untested: "沒有測試", tally: "項檢查通過。每一格是一項。",
+  fb_title: "模型沒有交出報告", fb_text: "以下是確定性工具單獨解出的結果，沒有經過模型判讀。", fb_none: "沒有找到設定表",
+  ck_c2: "C2", ck_scan_receiver: "回報位址", ck_decoy: "誘餌位址", ck_credential: "帳密字串", ck_string: "字串", ck_function: "函式位址", ck_rule: "偵測規則",
+  why_address_not_seen: "位址沒有出現在任何工具輸出中", why_port_not_seen: "埠號沒有出現在工具輸出中", why_not_seen: "沒有出現在任何工具輸出中", why_no_function: "樣本裡沒有這個函式", why_rule_compile: "規則無法編譯", why_rule_no_match: "規則沒有命中樣本", why_rule_false_positive: "規則誤判了乾淨檔案",
+  sha_ph: "貼上 MalwareBazaar 的 SHA256", sha_ph_nokey: "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY", download: "下載並分析", bad_sha: "SHA256 是 64 個十六進位字元。",
+  h_runs: "過去的分析", runs_hint: "點一列重播", speed1: "原速", speed4: "4 倍速", speed16: "16 倍速", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
+  h_samples: "隔離區裡的樣本", samples_hint: "點一列開始分析", th_cpu: "處理器", th_packer: "加殼", th_decomp: "反編譯", done: "已完成", notyet: "尚未", upx_fixed_short: "UPX，header 被改過", empty_inbox: "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。",
+  report_lang: "報告語言", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：分析容器忙碌中",
+  iso_no_network: "沒有網路", iso_not_root: "非 root", iso_no_capabilities: "沒有特權能力", iso_no_new_privileges: "不能提權", iso_readonly_root: "根檔案系統唯讀", iso_work_noexec: "工作目錄不能執行檔案", iso_nothing_runnable_at_rest: "硬碟上沒有可執行的樣本",
+  err_backend: "連不上 Perseus 後端：{0}", err_start: "無法開始：{0}", err_replay: "無法重播：{0}",
+},
+en: {
+  title_trace: "Trace", title_evidence: "Evidence", title_samples: "Samples", title_report: "Report", title_map: "Byte map of the sample", title_note: "Model note",
+  trace_empty: "No analysis yet.", report_empty: "No report yet. \"Verified\" means the value appears word for word in a tool's output, or, for the detection rule, that it matched the sample.",
+  map_hint: "Once an analysis starts, this shows what kinds of bytes each part of the sample holds and where the model has read.", lg_text: "printable text", lg_low: "other low bytes", lg_high: "high bytes", map_table: "config table",
+  status_idle: "Idle", status_prep: "Starting", status_verified: "Verified", status_unverified: "Unverified items", status_failed: "Not finished", status_running: "Running", replay: "Replay",
+  stage_fetch: "Download", stage_intake: "Identify and unpack", stage_ghidra: "Decompile", stage_ai: "Model analysis",
+  hdr_model: "model", hdr_at: "at", new: "New analysis", latest: "Jump to latest step",
+  packer_none: "not packed", packer_upx: "UPX, unpacked", upx_fixed_hdr: "UPX, repaired", packer_upx_fixed: "UPX with a tampered header, repaired and unpacked", packer_other: "{0}, unpacked", n_functions: "{0} functions", n_bytes: "{0} bytes", bits: "{0}-bit", big: "big-endian", little: "little-endian",
+  d_fetch: "from MalwareBazaar", d_ghidra: "{0} functions in {1} s", d_ghidra_cached: "{0} functions, reused from an earlier analysis", d_no_report: "The model did not hand in a report within the step limit",
+  p_decrypt: "Decrypting the archive", p_identify: "Identifying the file and checking for a packer", p_ghidra: "Ghidra is analysing and decompiling, {0} s",
+  tool_sample_info: "Sample info", tool_extract_config: "Extract config table", tool_network_indicators: "Find network addresses", tool_search_code: "Search decompiled code", tool_list_functions: "List functions", tool_decompile: "Decompile function",
+  tool_strings: "Search strings", tool_xrefs: "Cross-references", tool_read_bytes: "Read bytes", tool_try_decode: "Try decoding", tool_check_rule: "Test detection rule", tool_submit_report: "Submit report",
+  dg_running: "running", dg_info: "{0} {1}-bit, {2} functions", dg_cfg: "key {0}, {1} entries", dg_cfg_creds: ", {0} credential strings", dg_cfg_plain: "strings are not encrypted, there is no table to decode", dg_cfg_none: "no encrypted config table found",
+  dg_net: "{0} plaintext addresses, {1} hard-coded IPs", dg_funcs: "{0} of {1} functions", dg_decomp: "function {0}, {1} bytes", dg_part: ", first part shown", dg_strings: "{0} strings match", dg_xrefs: "referenced by {0} functions", dg_search: "{0} lines match",
+  dg_read: "read {0} bytes", dg_decode: "{0}% readable, {1} strings decoded", dg_rule_bad: "rule does not compile", dg_rule_ok: "matches the sample, no false positives in {0} clean files", dg_rule_hit: "matches the sample", dg_rule_miss: "does not match the sample", dg_rule_fp: ", {0} false positives",
+  dg_verify_ok: "Verification, attempt {0}: all {1} checks passed", dg_verify_bad: "Verification, attempt {0}: {1} of {2} checks rejected", abort: "Analysis stopped: {0}",
+  ev_running: "The tool is running.", k_function: "Function", k_size: "Size", k_callers: "Called by", k_callees: "Calls", k_key: "Key", k_ratio: "Readable", h_decoded: "Decoded strings", h_bytes: "Decoded bytes",
+  k_result: "Result", k_reason: "Detail", k_seen: "Strings seen", k_algo: "Algorithm", k_tablefn: "Function that fills the table", k_credfn: "Functions that register credentials", k_note: "Note", plaintext: "strings are not encrypted", notfound: "not found",
+  h_entries: "Decoded config", h_creds: "User names and passwords", h_others: "Other fragments that decode", others_note: "mostly chance", count: "{0} entries",
+  th_addr: "Address", th_kind: "Kind", th_text: "Content", th_port: "Port", h_plain: "Plaintext address strings", h_const: "IPv4 addresses hard-coded in the code", th_usedby: "Used by", th_ip: "IP", th_const: "Constant", th_fn: "Function", th_code: "Code", dns: "public DNS",
+  th_calledby: "Callers", th_calls: "Calls", th_trait: "Traits", tr_xor: "XOR loop", tr_repeat: "calls {0}", k_addr: "Address", k_refby: "Referenced by", k_callby: "Called by", none: "none",
+  k_compile: "Compiles", ok: "yes", fail: "no", k_match: "Matches the sample", yes: "yes", no: "no", k_clean: "Clean files checked", k_fp: "False positives", h_rule: "Rule", k_cpu: "CPU", k_packer: "Packer", k_strings: "Strings",
+  h_blocks: "Memory blocks", th_name: "Name", th_start: "Start", th_size: "Size", th_perm: "Access", th_check: "Check", th_class: "Kind", th_value: "Value", th_why: "Reason", pass: "passed", reject: "rejected", h_think: "Reasoning", think_note: "excerpt",
+  kind_domain: "domain", kind_ipv4: "IP", kind_path: "path", kind_text: "string",
+  fam_mirai: "Mirai botnet", "fam_mirai-variant": "Mirai variant", "fam_not-mirai": "Not Mirai", fam_unknown: "Family not determined", conf_high: "high confidence", conf_medium: "medium confidence", conf_low: "low confidence",
+  h_net: "Network indicators", role_c2: "C2", role_scan_receiver: "Report to", role_decoy: "Decoy", h_enc: "How the config is protected", h_creds_r: "Built-in user names and passwords", h_strings_r: "Other decoded strings", all_ok: "all {0} verified", some_bad: "{1} of {0} unverified, struck out",
+  h_attacks: "Attack methods", h_diff: "Differences from stock Mirai", h_yara: "Detection rule", verified: "verified", unverified: "unverified", rule_untested: "not tested", tally: "checks passed. One cell per check.",
+  fb_title: "The model did not hand in a report", fb_text: "What follows is what the deterministic extractor found on its own. No model has interpreted it.", fb_none: "No config table found",
+  ck_c2: "C2", ck_scan_receiver: "Report address", ck_decoy: "Decoy address", ck_credential: "Credential", ck_string: "String", ck_function: "Function address", ck_rule: "Detection rule",
+  why_address_not_seen: "the address is in no tool output", why_port_not_seen: "the port is in no tool output", why_not_seen: "it is in no tool output", why_no_function: "the sample has no such function", why_rule_compile: "the rule does not compile", why_rule_no_match: "the rule does not match the sample", why_rule_false_positive: "the rule matches clean files",
+  sha_ph: "Paste a SHA256 from MalwareBazaar", sha_ph_nokey: "Set ABUSE_CH_AUTH_KEY in .env to download by SHA256", download: "Download and analyse", bad_sha: "A SHA256 is 64 hexadecimal characters.",
+  h_runs: "Past analyses", runs_hint: "click a row to replay", speed1: "real time", speed4: "4x", speed16: "16x", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
+  h_samples: "Samples in quarantine", samples_hint: "click a row to analyse", th_cpu: "CPU", th_packer: "Packer", th_decomp: "Decompiled", done: "done", notyet: "not yet", upx_fixed_short: "UPX, tampered header", empty_inbox: "Quarantine is empty. Paste a SHA256 to download a sample, or build the test fixtures as the README describes.",
+  report_lang: "Report language", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: the analysis container is busy",
+  iso_no_network: "no network", iso_not_root: "not root", iso_no_capabilities: "no capabilities", iso_no_new_privileges: "cannot gain privileges", iso_readonly_root: "read-only root", iso_work_noexec: "work directory is noexec", iso_nothing_runnable_at_rest: "no runnable sample on disk",
+  err_backend: "Cannot reach the Perseus backend: {0}", err_start: "Cannot start: {0}", err_replay: "Cannot replay: {0}",
+} };
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+let lang = store("perseus.lang") || ((navigator.language || "zh").toLowerCase().startsWith("zh") ? "zh" : "en");
+let reportLang = store("perseus.report") || lang;
+const t = (k, ...a) => { let s = L[lang][k] ?? L.zh[k] ?? k; a.forEach((v, i) => { s = s.split("{" + i + "}").join(String(v)); }); return s; };
+
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const tr = (cls, ...cells) => { const r = el("tr", cls); for (const [c, text] of cells) r.append(el("td", c, text)); return r; };
-const table = (heads, rows) => { const t = el("table"), h = el("tr"); for (const x of heads) h.append(el("th", null, x)); t.append(h, ...rows); return t; };
+const table = (heads, rows) => { const tb = el("table"), h = el("tr"); for (const x of heads) h.append(el("th", null, x)); tb.append(h, ...rows); return tb; };
+const h3 = (text, note) => { const h = el("h3", null, text); if (note) h.append(el("small", null, note)); return h; };
+const kv = (pairs) => { const d = el("dl", "kv"); for (const [k, v] of pairs) if (v != null && v !== "") d.append(el("dt", null, k), el("dd", null, String(v))); return d; };
 const mmss = (s) => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const short = (s, a = 12, b = 8) => s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s;
+const cpu = (x) => x.machine + " " + x.bits + (x.endian === "big" ? " BE" : " LE");
+const packer = (p, brief) => p === "none" ? t("packer_none") : p.startsWith("UPX (") ? t(brief ? "upx_fixed_short" : "packer_upx_fixed") : p === "UPX" ? (brief ? "UPX" : t("packer_upx")) : (brief ? p : t("packer_other", p));
+// Runs recorded before the events became language-neutral carry Chinese labels; map them over.
+const OLD_KIND = { "C2": "c2", "回報位址": "scan_receiver", "誘餌位址": "decoy", "帳密字串": "credential", "字串": "string", "函式位址": "function", "偵測規則": "rule" };
+const checkKind = (c) => OLD_KIND[c.kind] || c.kind, kindText = (c) => L[lang]["ck_" + checkKind(c)] || c.kind, whyText = (c) => (L[lang]["why_" + c.why] || c.why || "") + (c.detail ? " " + c.detail : "");
 
-const STAGES = { fetch: "下載樣本", intake: "辨識與脫殼", ghidra: "反編譯", ai: "模型分析" };
-const TOOLS = { sample_info: "查看樣本資訊", extract_config: "抽取設定表", network_indicators: "找出網路位址", search_code: "搜尋反編譯碼", list_functions: "列出函式",
-  decompile: "反編譯函式", strings: "搜尋字串", xrefs: "查交互參照", read_bytes: "讀取位元組", try_decode: "嘗試解碼", check_rule: "測試偵測規則", submit_report: "提交報告" };
-const FAMILY = { "mirai": "Mirai 殭屍網路", "mirai-variant": "Mirai 的變種", "not-mirai": "不是 Mirai", "unknown": "無法判定家族" };
-const CONFIDENCE = { high: "把握高", medium: "把握中等", low: "把握低" };
-const STATUS = { verified: "通過驗證", unverified: "有未驗證項目", failed: "未完成", running: "進行中" };
-const KIND = { domain: "網域", ipv4: "IP", path: "路徑", text: "字串" };
-
-const S = { items: [], sel: -1, follow: true, map: null, table: null, live: false };
-let token = 0, clockBase = null, clockTimer = null, following = null, showingRun = false;
+const S = { events: [], items: [], sel: -1, follow: true, map: null, table: null, live: false, sample: null, functions: null, stage: {}, status: ["status_idle", ""], replaying: false, report: null, fallback: null };
+let token = 0, clockBase = null, clockTimer = null, following = null, showingRun = false, homeState = null, rate = 4;
 
 /* ---------- byte map ---------- */
 function mapX(addr, w) {
@@ -189,87 +262,112 @@ function drawMap() {
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
   $("maphint").hidden = !!m; $("legend").hidden = !m;
   if (!m) return;
-  const css = getComputedStyle(document.documentElement), col = (n) => css.getPropertyValue(n).trim();
-  const top = 18, base = h - 16, barH = base - top, n = m.cells.length / 4, bw = w / n;
-  for (let i = 0; i < n; i++) {           // one stacked bar per slice: text, other low bytes, high bytes; zero stays black
+  const top = 22, base = h - 17, barH = base - top, n = m.cells.length / 4, bw = w / n;
+  for (let i = 0; i < n; i++) {           // one stacked bar per slice: text, other low bytes, high bytes; zero bytes stay black
     let y = base;
-    for (const [k, colour] of [[1, col("--bl")], [2, "#777"], [3, col("--vi")]]) {
+    for (const [k, shade] of [[1, "#fff"], [2, "#8c8c8c"], [3, "#454545"]]) {
       const v = parseInt(m.cells[i * 4 + k], 16) / 15 * barH;
-      if (v > 0) { g.fillStyle = colour; g.fillRect(i * bw, y - v, Math.max(bw, 1), v); y -= v; }
+      if (v > 0) { g.fillStyle = shade; g.fillRect(i * bw, y - v, Math.max(bw, 1), v); y -= v; }
     }
   }
-  g.font = "11px Bahnschrift, sans-serif"; g.textBaseline = "alphabetic";
+  g.textBaseline = "alphabetic"; g.font = "12px Bahnschrift, sans-serif";
   let lastLabel = -100;
-  for (const b of m.blocks) {             // block boundaries and names along the bottom
+  for (const b of m.blocks) {             // where each block starts, and its name
     const x = b.off / m.total * w;
-    g.fillStyle = col("--rule2"); g.fillRect(Math.round(x), top, 1, base - top + 4);
-    if (x - lastLabel > 54) { g.fillStyle = col("--fg3"); g.fillText(b.name, x + 4, h - 3); lastLabel = x; }
+    g.fillStyle = "#5e5e5e"; g.fillRect(Math.round(x), base + 1, 1, 5);
+    if (x - lastLabel > 60) { g.fillText(b.name, x + 4, h - 3); lastLabel = x; }
+  }
+  g.fillStyle = "#fff";
+  for (const it of S.items) {             // every address the model has looked at
+    const x = it.addr != null ? mapX(it.addr, w) : null;
+    if (x != null) g.fillRect(Math.round(x), top - 6, 1, 5);
   }
   if (S.table) {                          // where the encrypted table sits
     const x1 = mapX(S.table[0], w), x2 = mapX(S.table[1], w);
-    if (x1 != null && x2 != null) { g.fillStyle = col("--ye"); g.fillRect(x1, top - 5, Math.max(x2 - x1, 3), 3); }
-  }
-  g.fillStyle = col("--or");
-  for (const it of S.items) {             // every address the model has looked at
-    const x = it.addr != null ? mapX(it.addr, w) : null;
-    if (x != null) g.fillRect(Math.round(x), base + 1, 2, 4);
+    if (x1 != null && x2 != null) {
+      const label = t("map_table"); g.font = '12px "Microsoft JhengHei UI", sans-serif';
+      g.fillRect(x1, top - 9, Math.max(x2 - x1, 3), 2); g.fillRect(x1, top - 9, 1, 6); g.fillRect(Math.max(x2, x1 + 3) - 1, top - 9, 1, 6);
+      g.fillText(label, Math.max(4, x1 - g.measureText(label).width - 7), top - 5);
+    }
   }
   const cur = S.items[S.sel];
   if (cur && cur.addr != null) {          // the step on screen
     const x = mapX(cur.addr, w);
     if (x != null) {
-      g.fillRect(Math.round(x), 4, 2, base - 4);
       const label = "0x" + cur.addr.toString(16); g.font = "600 12px Bahnschrift, sans-serif";
-      const tw = g.measureText(label).width, lx = x + tw + 12 > w ? x - tw - 6 : x + 6;
-      g.fillStyle = "#000"; g.fillRect(lx - 3, 2, tw + 6, 15); g.fillStyle = col("--or"); g.fillText(label, lx, 14);
+      const tw = g.measureText(label).width + 10, lx = x + tw + 2 > w ? x - tw : x;
+      g.fillRect(Math.round(x), 0, 2, base); g.fillRect(lx, 0, tw, 15); g.fillStyle = "#000"; g.fillText(label, lx + 5, 12);
     }
   }
 }
 window.addEventListener("resize", drawMap);
 
-/* ---------- trace ---------- */
-function stageRow(id) {
-  let li = document.querySelector('#trace li.stage[data-id="' + id + '"]');
-  if (!li) { li = el("li", "stage"); li.dataset.id = id; const b = el("div"); b.append(el("div", "head", STAGES[id] || id), el("div", "why")); li.append(el("span", "t"), el("span", "n"), b); $("trace").append(li); }
-  return li;
+/* ---------- status line ---------- */
+function paintTop() {
+  const f = $("facts"); f.replaceChildren();
+  if (S.sample) {
+    const s = S.sample; f.append(el("span", "seg", short(s.name)), el("span", "seg", cpu(s)), el("span", "seg", s.packer.startsWith("UPX (") ? t("upx_fixed_hdr") : packer(s.packer, true)), el("span", "seg", s.unpacked_size.toLocaleString() + " B"));
+    if (S.functions != null) f.append(el("span", "seg", t("n_functions", S.functions)));
+  }
+  const st = $("status"); st.textContent = (S.replaying && S.live ? t("replay") + " " : "") + t(S.status[0]); st.className = S.status[1];
+  $("lang-zh").classList.toggle("on", lang === "zh"); $("lang-en").classList.toggle("on", lang === "en");
 }
-function addItem(item, t) {
+function setStatus(key, cls) { S.status = [key, cls || ""]; paintTop(); }
+
+/* ---------- trace ---------- */
+function stageDetail(id) {
+  const st = S.stage[id]; if (!st) return "";
+  if (st.text) return st.text;                                    // a run recorded in the old format
+  if (st.progress && st.status === "running") return st.progress.code ? t("p_" + st.progress.code, st.progress.seconds) : (st.progress.text || "");
+  if (st.status === "failed" && st.reason) return t("d_" + st.reason);
+  if (st.status !== "done") return "";
+  if (id === "fetch") return t("d_fetch");
+  if (id === "intake" && S.sample) return cpu(S.sample) + "，" + packer(S.sample.packer);
+  if (id === "ghidra" && st.functions != null) return st.cached ? t("d_ghidra_cached", st.functions) : t("d_ghidra", st.functions, st.seconds);
+  return "";
+}
+function paintStage(id) {
+  let li = document.querySelector('#trace li.stage[data-id="' + id + '"]'); const st = S.stage[id];
+  if (!li) { li = el("li", "stage"); li.dataset.id = id; const b = el("div"); b.append(el("div", "head"), el("div", "why")); li.append(el("span", "t", mmss(st.t)), el("span", "n"), b); $("trace").append(li); }
+  li.className = "stage " + st.status; li.querySelector(".head").textContent = t("stage_" + id); li.querySelector(".why").textContent = stageDetail(id).replace("，", lang === "zh" ? "，" : ", ");
+}
+function addItem(item, time) {
   const i = S.items.push(item) - 1, li = el("li", "pick " + item.kind), body = el("div");
   item.li = li; item.body = body;
-  li.append(el("span", "t", mmss(t)), el("span", "n", item.kind === "step" ? String(S.items.filter((x) => x.kind === "step").length).padStart(2, "0") : ""), body);
+  li.append(el("span", "t", mmss(time)), el("span", "n", item.kind === "step" ? String(S.items.filter((x) => x.kind === "step").length).padStart(2, "0") : ""), body);
   li.onclick = () => { S.follow = i === S.items.length - 1; select(i); };
   $("trace").append(li);
   if (S.follow) { select(i); li.scrollIntoView({ block: "nearest" }); }
   return item;
 }
 function digest(it) {
-  if (!it.done) return ["", "執行中"];
+  if (!it.done) return ["", t("dg_running")];
   const r = it.json;
-  if (!it.ok) return ["bad", String(it.text || "").replace(/^ERROR:\s*/, "").slice(0, 120)];
-  if (!r) return ["ok", String(it.text || "").slice(0, 90)];
+  if (!it.ok) return ["bad", String(it.text || "").replace(/^ERROR:\s*/, "").slice(0, 140)];
+  if (!r) return ["", String(it.text || "").slice(0, 90)];
   switch (it.name) {
-    case "sample_info": return ["ok", r.machine + " " + r.bits + " 位元，" + r.functions + " 個函式"];
-    case "extract_config": return r.found ? ["ok", "金鑰 " + r.key + "，" + r.entries.length + " 筆設定" + (r.credential_strings ? "，" + r.credential_strings.length + " 個帳密字串" : "")] : ["bad", r.plaintext ? "字串沒有加密，表不存在" : "找不到加密的設定表"];
-    case "network_indicators": return ["ok", r.plaintext_strings.length + " 個明文位址，" + r.ipv4_constants_in_code.length + " 個寫死的 IP"];
-    case "list_functions": return ["ok", "列出 " + r.functions.length + " 個，共 " + r.total + " 個函式"];
-    case "decompile": return ["ok", "函式 " + r.function + "，" + r.size + " 位元組" + (r.truncated ? "，只顯示前段" : "")];
-    case "strings": return ["ok", r.total + " 個字串符合"];
-    case "xrefs": return ["ok", ((r.referenced_by_functions || []).length + (r.called_by || []).length) + " 個函式引用它"];
-    case "search_code": return ["ok", r.matches.length + " 行符合"];
-    case "read_bytes": return ["ok", "讀了 " + r.length + " 位元組"];
-    case "try_decode": return ["ok", "可讀比例 " + Math.round(r.printable_ratio * 100) + "%，解出 " + r.decoded_strings.length + " 個字串"];
-    case "check_rule": return !r.compiles ? ["bad", "規則無法編譯"] : r.matches_sample && !r.false_positives.length ? ["good", "命中樣本，" + r.clean_files_checked + " 個乾淨檔案沒有誤判"] : ["bad", (r.matches_sample ? "命中樣本" : "沒有命中樣本") + "，誤判 " + r.false_positives.length + " 個"];
-    default: return ["ok", ""];
+    case "sample_info": return ["", t("dg_info", r.machine, r.bits, r.functions)];
+    case "extract_config": return r.found ? ["", t("dg_cfg", r.key, r.entries.length) + (r.credential_strings ? t("dg_cfg_creds", r.credential_strings.length) : "")] : ["bad", t(r.plaintext ? "dg_cfg_plain" : "dg_cfg_none")];
+    case "network_indicators": return ["", t("dg_net", r.plaintext_strings.length, r.ipv4_constants_in_code.length)];
+    case "list_functions": return ["", t("dg_funcs", r.functions.length, r.total)];
+    case "decompile": return ["", t("dg_decomp", r.function, r.size) + (r.truncated ? t("dg_part") : "")];
+    case "strings": return ["", t("dg_strings", r.total)];
+    case "xrefs": return ["", t("dg_xrefs", (r.referenced_by_functions || []).length + (r.called_by || []).length)];
+    case "search_code": return ["", t("dg_search", r.matches.length)];
+    case "read_bytes": return ["", t("dg_read", r.length)];
+    case "try_decode": return ["", t("dg_decode", Math.round(r.printable_ratio * 100), r.decoded_strings.length)];
+    case "check_rule": return !r.compiles ? ["bad", t("dg_rule_bad")] : r.matches_sample && !r.false_positives.length ? ["", t("dg_rule_ok", r.clean_files_checked)] : ["bad", t(r.matches_sample ? "dg_rule_hit" : "dg_rule_miss") + t("dg_rule_fp", r.false_positives.length)];
+    default: return ["", ""];
   }
 }
 function paintItem(it) {
   it.body.replaceChildren();
-  if (it.kind === "note") { it.body.append(el("div", "head", it.text.length > 150 ? it.text.slice(0, 150) + "…" : it.text)); return; }
-  const head = el("div", "head", TOOLS[it.name] || it.name), args = Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => String(v).slice(0, 34)).join(" ");
+  if (it.kind === "note") { const text = it.error ? t("abort", it.text) : it.text; it.body.append(el("div", "head", text.length > 170 ? text.slice(0, 170) + "…" : text)); it.li.classList.toggle("fail", !!it.error); return; }
+  const head = el("div", "head", L[lang]["tool_" + it.name] || it.name), args = Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => String(v).slice(0, 34)).join(" ");
   if (args && it.name !== "submit_report") head.append(el("code", null, args));
   it.body.append(head);
   if (it.why) it.body.append(el("div", "why", it.why));
-  if (it.verify) { const bad = it.verify.checks.filter((c) => !c.ok).length; it.body.append(el("div", "out " + (bad ? "bad" : "good"), "自動驗證第 " + it.verify.attempt + " 次：" + (bad ? "退回 " + bad + " 項，共 " + it.verify.checks.length + " 項" : it.verify.checks.length + " 項全部通過"))); }
+  if (it.verify) { const bad = it.verify.checks.filter((c) => !c.ok).length, n = it.verify.checks.length; it.body.append(el("div", "out " + (bad ? "bad" : ""), bad ? t("dg_verify_bad", it.verify.attempt, bad, n) : t("dg_verify_ok", it.verify.attempt, n))); }
   else if (it.name !== "submit_report") { const [cls, text] = digest(it); if (text) it.body.append(el("div", "out " + cls, text)); }
   it.li.classList.toggle("fail", !!it.done && !it.ok && !it.verify);
 }
@@ -288,13 +386,13 @@ const CLASSES = [null, "c-com", "c-str", "c-num", "c-sym", "c-kw"];
 function codeBlock(text, token) {
   const pre = el("div", "code");
   for (const line of String(text).replace(/\n+$/, "").split("\n")) {
-    const div = el("div"), text = el("span"); let last = 0; token.lastIndex = 0;
+    const div = el("div"), span = el("span"); let last = 0; token.lastIndex = 0;
     for (let m; (m = token.exec(line));) {
-      if (m.index > last) text.append(line.slice(last, m.index));
-      text.append(el("span", CLASSES[m.findIndex((x, k) => k > 0 && x != null)], m[0])); last = m.index + m[0].length;
+      if (m.index > last) span.append(line.slice(last, m.index));
+      span.append(el("span", CLASSES[m.findIndex((x, k) => k > 0 && x != null)], m[0])); last = m.index + m[0].length;
       if (!m[0].length) token.lastIndex++;
     }
-    text.append(line.slice(last) || (last ? "" : " ")); div.append(text); pre.append(div);
+    span.append(line.slice(last) || (last ? "" : " ")); div.append(span); pre.append(div);
   }
   return pre;
 }
@@ -304,114 +402,112 @@ function hexBlock(lines) {
     const m = /^([0-9a-f]+)\s\s(.*?)\s\s+\|(.*)\|$/.exec(line);
     if (!m) { pre.append(line + "\n"); continue; }
     pre.append(el("span", "ad", m[1]), "  ");
-    for (const b of m[2].split(" ")) { const v = parseInt(b, 16); pre.append(el("span", v === 0 ? "z" : v >= 0x80 ? "h" : v >= 32 && v < 127 ? "p" : null, b), " "); }
-    pre.append(" ".repeat(Math.max(0, (16 - m[2].split(" ").length) * 3)), " ", el("span", "as", m[3]), "\n");
+    for (const b of m[2].split(" ")) { const v = parseInt(b, 16); pre.append(el("span", v === 0 ? "z" : v >= 32 && v < 127 ? "p" : null, b), " "); }
+    pre.append(" ".repeat(Math.max(0, (16 - m[2].split(" ").length) * 3)), " ", m[3], "\n");
   }
   return pre;
 }
-const kv = (pairs) => { const d = el("dl", "kv"); for (const [k, v] of pairs) if (v != null && v !== "") d.append(el("dt", null, k), el("dd", null, String(v))); return d; };
 const jump = (addr) => { const i = S.items.findIndex((x) => x.name === "decompile" && x.json && x.json.function === addr); return i >= 0 ? () => { S.follow = false; select(i); } : null; };
+const netRow = (e) => e.kind === "domain" || e.kind === "ipv4";
 
 function renderEvidence() {
   const ev = $("ev"), it = S.items[S.sel];
   if (!it) return;
   ev.replaceChildren(); ev.scrollTop = 0;
-  if (it.kind === "note") { $("ev-title").textContent = "模型的說明"; $("ev-cmd").textContent = ""; ev.append(el("div", "say", it.text)); if (it.thinking) ev.append(el("div", "sec", "推理過程（節錄）"), el("div", "think", it.thinking)); return; }
-  $("ev-title").textContent = "證據"; $("ev-cmd").textContent = it.name + (it.name === "submit_report" ? "" : " " + Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => k + "=" + String(v).slice(0, 40)).join(" "));
-  const r = it.json;
+  if (it.kind === "note") { $("ev-title").textContent = t("title_note"); $("ev-cmd").textContent = ""; ev.append(el("div", "say", it.error ? t("abort", it.text) : it.text)); if (it.thinking) ev.append(h3(t("h_think"), t("think_note")), el("div", "think", it.thinking)); return; }
+  $("ev-title").textContent = t("title_evidence"); $("ev-cmd").textContent = it.name + (it.name === "submit_report" ? "" : " " + Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => k + "=" + String(v).slice(0, 40)).join(" "));
+  const r = it.json, list = (a) => (a || []).join("  ");
   if (it.name === "submit_report" && it.verify) {
-    ev.append(table(["驗證", "類別", "值", "原因"], it.verify.checks.map((c) => tr(null, [c.ok ? "yes" : "no", c.ok ? "通過" : "退回"], ["d", c.kind], ["m", c.value], ["d", c.why]))));
-  } else if (!it.done) { ev.append(el("p", "empty", "工具執行中。"));
+    ev.append(table([t("th_check"), t("th_class"), t("th_value"), t("th_why")], it.verify.checks.map((c) => tr(null, [c.ok ? "yes" : "no", t(c.ok ? "pass" : "reject")], ["d", kindText(c)], ["m", checkKind(c) === "rule" && c.ok && c.clean != null ? t("dg_rule_ok", c.clean) : c.value], ["d", c.ok ? "" : whyText(c)]))));
+  } else if (!it.done) { ev.append(el("p", "empty", t("ev_running")));
   } else if (!it.ok || !r) { ev.append(el("div", "raw", it.text || ""));
   } else if (it.name === "decompile") {
-    ev.append(kv([["函式", r.function], ["大小", r.size + " 位元組"], ["被誰呼叫", (r.callers || []).join("  ")], ["呼叫了", (r.callees || []).join("  ")]]), codeBlock(r.code, C_TOKEN));
+    ev.append(kv([[t("k_function"), r.function], [t("k_size"), t("n_bytes", r.size)], [t("k_callers"), list(r.callers)], [t("k_callees"), list(r.callees)]]), codeBlock(r.code, C_TOKEN));
   } else if (it.name === "read_bytes") { ev.append(hexBlock(r.hexdump));
   } else if (it.name === "try_decode") {
-    ev.append(kv([["金鑰", r.key], ["可讀比例", Math.round(r.printable_ratio * 100) + "%"]]));
-    if (r.decoded_strings.length) ev.append(el("div", "sec", "解出的字串"), table(["#", "字串"], r.decoded_strings.map((s, i) => tr(null, ["r", String(i + 1)], ["m", s]))));
-    ev.append(el("div", "sec", "解碼後的位元組"), hexBlock(r.hexdump));
+    ev.append(kv([[t("k_key"), r.key], [t("k_ratio"), Math.round(r.printable_ratio * 100) + "%"]]));
+    if (r.decoded_strings.length) ev.append(h3(t("h_decoded")), table(["#", t("th_text")], r.decoded_strings.map((s, i) => tr(null, ["r", String(i + 1)], ["m", s]))));
+    ev.append(h3(t("h_bytes")), hexBlock(r.hexdump));
   } else if (it.name === "extract_config") {
-    if (!r.found) { ev.append(kv([["結果", r.plaintext ? "字串沒有加密" : "找不到"], ["說明", r.reason], ["看到的字串", (r.markers || []).join("  ")]])); return; }
-    ev.append(kv([["演算法", r.algorithm], ["金鑰", r.key], ["填表的函式", r.table_init_function], ["登記帳密的函式", (r.credential_functions || []).join("  ")], ["備註", r.note]]));
-    ev.append(el("div", "sec", "解出的設定，共 " + r.entries.length + " 筆"), table(["位址", "種類", "內容", "埠"], r.entries.map((e) => tr(e.kind === "domain" || e.kind === "ipv4" ? "net" : null, ["a", e.addr], ["d", KIND[e.kind] || e.kind], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
-    if ((r.credential_strings || []).length) ev.append(el("div", "sec", "帳號與密碼字串，共 " + r.credential_strings.length + " 個"), table(["位址", "內容"], r.credential_strings.map((e) => tr(null, ["a", e.addr], ["m", e.text]))));
-    if ((r.other_decoded_strings || []).length) ev.append(el("div", "sec", "其他解得出來的片段，多半是巧合"), table(["位址", "內容"], r.other_decoded_strings.map((e) => tr("dim", ["a", e.addr], ["m", e.text]))));
+    if (!r.found) { ev.append(kv([[t("k_result"), t(r.plaintext ? "plaintext" : "notfound")], [t("k_reason"), r.reason], [t("k_seen"), list(r.markers)]])); return; }
+    ev.append(kv([[t("k_algo"), r.algorithm], [t("k_key"), r.key], [t("k_tablefn"), r.table_init_function], [t("k_credfn"), list(r.credential_functions)], [t("k_note"), r.note]]));
+    ev.append(h3(t("h_entries"), t("count", r.entries.length)), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], r.entries.map((e) => tr(null, ["a", e.addr], ["d", t("kind_" + e.kind)], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
+    if ((r.credential_strings || []).length) ev.append(h3(t("h_creds"), t("count", r.credential_strings.length)), table([t("th_addr"), t("th_text")], r.credential_strings.map((e) => tr(null, ["a", e.addr], ["m", e.text]))));
+    if ((r.other_decoded_strings || []).length) ev.append(h3(t("h_others"), t("others_note")), table([t("th_addr"), t("th_text")], r.other_decoded_strings.map((e) => tr("dim", ["a", e.addr], ["m", e.text]))));
   } else if (it.name === "network_indicators") {
-    ev.append(el("div", "sec", "明文的位址字串"), table(["位址", "內容", "使用它的函式"], r.plaintext_strings.map((e) => tr("net", ["a", e.addr], ["m", e.value], ["a", e.used_by.join("  ")]))));
-    ev.append(el("div", "sec", "寫死在程式碼裡的 IPv4"), table(["IP", "常數", "函式", "程式碼", ""], r.ipv4_constants_in_code.map((e) => tr(e.note ? "dim" : "net", ["m", e.ip], ["a", e.constant], ["a", e.function], ["m", e.line], ["d", e.note ? "公用 DNS" : ""]))));
+    ev.append(h3(t("h_plain")), table([t("th_addr"), t("th_text"), t("th_usedby")], r.plaintext_strings.map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", list(e.used_by)]))));
+    ev.append(h3(t("h_const")), table([t("th_ip"), t("th_const"), t("th_fn"), t("th_code"), ""], r.ipv4_constants_in_code.map((e) => tr(e.note ? "dim" : null, ["m", e.ip], ["a", e.constant], ["a", e.function], ["m", e.line], ["d", e.note ? t("dns") : ""]))));
   } else if (it.name === "list_functions") {
-    ev.append(table(["位址", "大小", "被呼叫", "呼叫", "特徵"], r.functions.map((f) => { const row = tr(null, ["a", f.addr], ["r", String(f.size)], ["r", String(f.callers)], ["r", String(f.callees)], ["d", [f.xor_loop ? "有 XOR 迴圈" : "", f.calls_same_function ? "重複呼叫 " + f.calls_same_function : ""].filter(Boolean).join("，")]); const go = jump(f.addr); if (go) { row.classList.add("act"); row.onclick = go; } return row; })));
+    ev.append(table([t("th_addr"), t("th_size"), t("th_calledby"), t("th_calls"), t("th_trait")], r.functions.map((f) => { const row = tr(null, ["a", f.addr], ["r", String(f.size)], ["r", String(f.callers)], ["r", String(f.callees)], ["d", [f.xor_loop ? t("tr_xor") : "", f.calls_same_function ? t("tr_repeat", f.calls_same_function) : ""].filter(Boolean).join(lang === "zh" ? "，" : ", ")]); const go = jump(f.addr); if (go) { row.classList.add("act"); row.onclick = go; } return row; })));
   } else if (it.name === "strings") {
-    ev.append(table(["位址", "內容", "使用它的函式"], r.strings.map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", e.used_by.join("  ")]))));
+    ev.append(table([t("th_addr"), t("th_text"), t("th_usedby")], r.strings.map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", list(e.used_by)]))));
   } else if (it.name === "search_code") {
-    ev.append(table(["函式", "程式碼"], r.matches.map((e) => tr(null, ["a", e.function], ["m", e.line]))));
+    ev.append(table([t("th_fn"), t("th_code")], r.matches.map((e) => tr(null, ["a", e.function], ["m", e.line]))));
   } else if (it.name === "xrefs") {
-    ev.append(kv([["位址", r.addr], ["引用它的函式", (r.referenced_by_functions || []).join("  ") || "沒有"], ["呼叫它的函式", r.called_by ? r.called_by.join("  ") || "沒有" : null]]));
+    ev.append(kv([[t("k_addr"), r.addr], [t("k_refby"), list(r.referenced_by_functions) || t("none")], [t("k_callby"), r.called_by ? list(r.called_by) || t("none") : null]]));
   } else if (it.name === "check_rule") {
-    ev.append(kv([["編譯", r.compiles ? "成功" : "失敗：" + (r.error || "")], ["命中樣本", r.compiles ? (r.matches_sample ? "是" : "否") : null], ["比對的乾淨檔案", r.clean_files_checked], ["誤判", r.compiles ? (r.false_positives.length ? r.false_positives.join("  ") : "0") : null]]));
-    ev.append(el("div", "sec", "規則"), codeBlock((it.args || {}).rule || "", Y_TOKEN));
+    ev.append(kv([[t("k_compile"), r.compiles ? t("ok") : t("fail") + " " + (r.error || "")], [t("k_match"), r.compiles ? t(r.matches_sample ? "yes" : "no") : null], [t("k_clean"), r.clean_files_checked], [t("k_fp"), r.compiles ? (r.false_positives.length ? list(r.false_positives) : "0") : null]]));
+    ev.append(h3(t("h_rule")), codeBlock((it.args || {}).rule || "", Y_TOKEN));
   } else if (it.name === "sample_info") {
-    ev.append(kv([["SHA256", r.sha256], ["處理器", r.machine + " " + r.bits + " 位元，" + (r.endian === "big" ? "大端序" : "小端序")], ["加殼", r.packer], ["大小", r.size + " 位元組"], ["函式", r.functions], ["字串", r.strings]]));
-    ev.append(el("div", "sec", "記憶體區段"), table(["名稱", "起點", "大小", "權限"], (r.memory_blocks || []).map((b) => tr(null, ["m", b.name], ["a", b.start], ["r", String(b.size)], ["m", b.perm]))));
+    ev.append(kv([["SHA256", r.sha256], [t("k_cpu"), r.machine + " " + t("bits", r.bits) + (lang === "zh" ? "，" : ", ") + t(r.endian === "big" ? "big" : "little")], [t("k_packer"), packer(r.packer)], [t("k_size"), t("n_bytes", r.size)], [t("k_function"), r.functions], [t("k_strings"), r.strings]]));
+    ev.append(h3(t("h_blocks")), table([t("th_name"), t("th_start"), t("th_size"), t("th_perm")], (r.memory_blocks || []).map((b) => tr(null, ["m", b.name], ["a", b.start], ["r", String(b.size)], ["m", b.perm]))));
   } else ev.append(el("div", "raw", JSON.stringify(r, null, 1)));
 }
 
 /* ---------- report ---------- */
-function renderReport(r, v) {
-  const checks = new Map((v.checks || []).map((c) => [c.kind + "|" + c.value, c])), look = (kind, value) => checks.get(kind + "|" + String(value).slice(0, 200));
-  const mark = (c) => c && c.ok ? ["yes", "已驗證"] : ["no", "未驗證" + (c && c.why ? "：" + c.why : "")];
+function renderReport() {
   const root = $("rep"); root.replaceChildren();
-  const verdict = el("p", "verdict", FAMILY[r.family] || "無法判定家族"); if (CONFIDENCE[r.confidence]) verdict.append(el("small", null, CONFIDENCE[r.confidence]));
-  root.append(verdict, el("p", "summary", r.summary_zh || ""));
-  const finding = (label, value, cls, m, why) => { const d = el("div", "find " + cls), top = el("div", "top"); top.append(el("span", "role", label), el("span", "val", value), el("span", m[0], m[1])); d.append(top); if (why) d.append(el("div", "why", why)); return d; };
+  if (S.fallback) {
+    const cfg = S.fallback; root.append(el("p", "verdict", t("fb_title")), el("p", "summary", t("fb_text")));
+    if (cfg && cfg.found) root.append(kv([[t("k_algo"), cfg.algorithm], [t("k_key"), cfg.key]]), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], cfg.entries.map((e) => tr(null, ["a", e.addr], ["d", t("kind_" + e.kind)], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
+    else root.append(el("div", "line", t("fb_none")));
+    return;
+  }
+  if (!S.report) { root.append(el("p", "empty", t("report_empty"))); return; }
+  const r = S.report.report, all = S.report.verification.checks || [];
+  const checks = new Map(all.map((c) => [checkKind(c) + "|" + c.value, c])), look = (kind, value) => checks.get(kind + "|" + String(value).slice(0, 200));
+  const mark = (c) => c && c.ok ? ["yes", t("verified")] : ["no", t("unverified")];
+  const finding = (role, value, cls, c, why, unchecked) => {
+    const d = el("div", "find " + cls), top = el("div", "top"), val = el("span", "val"), m = unchecked ? ["", ""] : mark(c); val.append(el("span", null, value));
+    top.append(el("span", "role", role), val, el("span", m[0], m[1])); d.append(top);
+    const notes = [why, c && !c.ok ? whyText(c) : ""].filter(Boolean); if (notes.length) d.append(el("div", "why", notes.join(lang === "zh" ? "。" : ". ")));
+    return d;
+  };
+  const verdict = el("p", "verdict", L[lang]["fam_" + r.family] || t("fam_unknown")); if (L[lang]["conf_" + r.confidence]) verdict.append(el("small", null, t("conf_" + r.confidence)));
+  root.append(verdict, el("p", "summary", r.summary || r.summary_zh || ""));
   const nets = [];
-  for (const [label, kind, key] of [["C2", "C2", "c2"], ["回報位址", "回報位址", "scan_receiver"], ["誘餌", "誘餌位址", "decoy_addresses"]])
-    for (const ep of r[key] || []) { const shown = ep.port ? ep.address + ":" + ep.port : ep.address; nets.push(finding(label, shown, key === "decoy_addresses" ? "decoy" : "net", mark(look(kind, shown)), ep.evidence)); }
-  if (nets.length) root.append(el("div", "sec", "網路指標"), ...nets);
-  if (r.encryption) root.append(el("div", "sec", "設定的加密方式"), el("div", "line m", r.encryption));
-  for (const [title, kind, key] of [["內建的帳號與密碼字串", "帳密字串", "credential_strings"], ["其他解出的字串", "字串", "notable_strings"]]) {
+  for (const [kind, key] of [["c2", "c2"], ["scan_receiver", "scan_receiver"], ["decoy", "decoy_addresses"]])
+    for (const ep of r[key] || []) { const shown = ep.port ? ep.address + ":" + ep.port : ep.address; nets.push(finding(t("role_" + kind), shown, kind === "decoy" ? "decoy" : "net", look(kind, shown), ep.evidence)); }
+  if (nets.length) root.append(h3(t("h_net")), ...nets);
+  if (r.encryption) root.append(h3(t("h_enc")), el("div", "line", r.encryption));
+  for (const [title, kind, key] of [["h_creds_r", "credential", "credential_strings"], ["h_strings_r", "string", "notable_strings"]]) {
     const list = r[key] || []; if (!list.length) continue;
     const box = el("div", "creds"); let bad = 0;
     for (const s of list) { const c = look(kind, s); if (c && c.ok) box.append(el("span", null, s)); else { bad++; box.append(el("s", null, s)); } }
-    root.append(el("div", "sec", title + "，" + (bad ? list.length + " 個裡有 " + bad + " 個未驗證（劃掉的）" : list.length + " 個全部已驗證")), box);
+    root.append(h3(t(title), bad ? t("some_bad", list.length, bad) : t("all_ok", list.length)), box);
   }
-  if ((r.attack_methods || []).length) root.append(el("div", "sec", "攻擊方式"), ...r.attack_methods.map((m) => finding(m.function || "", m.name, "method", m.function ? mark(look("函式位址", m.function)) : ["", ""], m.evidence)));
-  if ((r.differences_from_stock_mirai || []).length) { const ul = el("ul", "plain"); for (const d of r.differences_from_stock_mirai) ul.append(el("li", null, d)); root.append(el("div", "sec", "和原版 Mirai 的差異"), ul); }
-  if (r.yara_rule) { const c = (v.checks || []).find((x) => x.kind === "偵測規則"); root.append(el("div", "sec", "偵測規則"), el("div", "line " + (c && c.ok ? "yes" : "no"), c && c.ok ? c.value : "未通過：" + ((c && c.why) || "沒有測試")), codeBlock(r.yara_rule, Y_TOKEN)); }
-  const all = v.checks || [], passed = all.filter((c) => c.ok).length, tally = el("div", "tally"), big = el("b", null, String(passed)), cells = el("div", "cells");
+  if ((r.attack_methods || []).length) root.append(h3(t("h_attacks")), ...r.attack_methods.map((m) => finding(m.function || "", m.name, "method", m.function ? look("function", m.function) : null, m.evidence, !m.function)));
+  if ((r.differences_from_stock_mirai || []).length) { const ul = el("ul", "plain"); for (const d of r.differences_from_stock_mirai) ul.append(el("li", null, d)); root.append(h3(t("h_diff")), ul); }
+  if (r.yara_rule) { const c = all.find((x) => checkKind(x) === "rule"); root.append(h3(t("h_yara")), el("div", "line " + (c && c.ok ? "yes" : "no"), c && c.ok ? (c.clean != null ? t("dg_rule_ok", c.clean) : c.value) : c ? whyText(c) : t("rule_untested")), codeBlock(r.yara_rule, Y_TOKEN)); }
+  const passed = all.filter((c) => c.ok).length, tally = el("div", "tally"), big = el("b", null, String(passed)), cells = el("div", "cells");
   big.append(el("i", null, " / " + all.length)); for (const c of all) cells.append(el("i", c.ok ? null : "no"));
-  tally.append(big, cells, el("span", null, "項通過自動驗證。每一格是一項檢查：數值必須逐字出現在工具輸出裡，規則必須實際命中樣本。"));
-  root.append(tally);
-}
-function renderFallback(cfg) {
-  const root = $("rep"); root.replaceChildren(el("p", "verdict", "模型沒有交出報告"), el("p", "summary", "以下是確定性工具單獨解出的結果，沒有經過模型判讀。"));
-  if (cfg && cfg.found) root.append(kv([["演算法", cfg.algorithm], ["金鑰", cfg.key]]), table(["位址", "種類", "內容", "埠"], cfg.entries.map((e) => tr(e.kind === "domain" || e.kind === "ipv4" ? "net" : null, ["a", e.addr], ["d", KIND[e.kind] || e.kind], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
-  else root.append(el("div", "line", (cfg && cfg.reason) || "沒有找到設定表"));
+  tally.append(big, cells, el("span", null, t("tally"))); root.append(tally);
 }
 
 /* ---------- events ---------- */
-function setStatus(text, cls) { $("status").textContent = text; $("status").className = cls || ""; }
-function fact(label, value) { const d = el("div", "rd"); d.append(el("span", null, label), el("b", null, value)); $("facts").append(d); }
-
 function apply(ev) {
-  if (ev.type === "meta") {
-    showingRun = true; $("model").textContent = ev.model; $("endpoint").textContent = ev.endpoint;
-    if (ev.source !== "sha256") document.querySelector('.arc[data-stage="fetch"]').setAttribute("class", "arc done");
+  if (ev.type === "meta") { showingRun = true; $("model").textContent = ev.model; $("endpoint").textContent = ev.endpoint;
   } else if (ev.type === "stage") {
-    const li = stageRow(ev.id); li.className = "stage " + ev.status;
-    if (ev.status === "running") li.querySelector(".t").textContent = mmss(ev.t);
-    if (ev.detail || ev.status !== "running") li.querySelector(".why").textContent = ev.detail || "";
-    const arc = document.querySelector('.arc[data-stage="' + ev.id + '"]'); if (arc) arc.setAttribute("class", "arc " + ev.status);
-    if (ev.status === "running") setStatus(STAGES[ev.id] || ev.id);
+    const st = S.stage[ev.id] = Object.assign(S.stage[ev.id] || { t: ev.t }, { status: ev.status, functions: ev.functions, seconds: ev.seconds, cached: ev.cached, reason: ev.reason });
+    if (typeof ev.detail === "string" && ev.detail) st.text = ev.detail;
+    if (ev.id === "ghidra" && ev.status === "done" && ev.functions != null) S.functions = ev.functions;
+    paintStage(ev.id); if (ev.status === "running") setStatus("stage_" + ev.id, "run"); else paintTop();
     $("trace-empty").hidden = true;
-  } else if (ev.type === "progress") { stageRow(ev.id).querySelector(".why").textContent = ev.text.replace(/^Ghidra is analysing and decompiling \((\d+)s\)$/, "Ghidra 分析與反編譯中，$1 秒");
-  } else if (ev.type === "sample") {
-    fact("樣本", short(ev.name)); fact("處理器", ev.machine + " " + ev.bits + (ev.endian === "big" ? " BE" : " LE"));
-    fact("加殼", ev.packer === "none" ? "無" : ev.packer.startsWith("UPX (") ? "UPX，已修復並解開" : ev.packer + "，已解開");
-    fact("大小", ev.unpacked_size.toLocaleString() + " B");
-  } else if (ev.type === "bytemap") { S.map = ev; if (ev.functions) fact("函式", String(ev.functions)); drawMap();
+  } else if (ev.type === "progress") { const st = S.stage[ev.id]; if (st) { st.progress = ev; paintStage(ev.id); }
+  } else if (ev.type === "sample") { S.sample = ev; paintTop(); if (S.stage.intake) paintStage("intake");
+  } else if (ev.type === "bytemap") { S.map = ev; if (ev.functions != null && S.functions == null) S.functions = ev.functions; paintTop(); drawMap();
   } else if (ev.type === "say") {
-    if (ev.tok_s) $("speed").textContent = String(Math.round(ev.tok_s));
+    if (ev.tok_s) { $("speed").textContent = String(Math.round(ev.tok_s)); $("speed-seg").hidden = false; }
     if (ev.text && ev.text.trim()) paintItem(addItem({ kind: "note", text: ev.text.trim(), thinking: ev.thinking || "" }, ev.t));
   } else if (ev.type === "tool_call") {
     const addr = ev.args && /^0x[0-9a-f]+$/i.test(String(ev.args.addr)) ? parseInt(ev.args.addr, 16) : null;
@@ -426,65 +522,86 @@ function apply(ev) {
   } else if (ev.type === "verify") {
     const it = S.items.findLast((x) => x.name === "submit_report"); if (!it) return;
     it.verify = ev; it.done = true; it.ok = ev.ok; paintItem(it); if (S.items[S.sel] === it) renderEvidence();
-  } else if (ev.type === "report") { renderReport(ev.report, ev.verification);
-  } else if (ev.type === "fallback") { renderFallback(ev.config);
-  } else if (ev.type === "error") { const it = addItem({ kind: "note", text: "分析中止：" + ev.text, thinking: "" }, ev.t); paintItem(it); it.li.classList.add("fail");
+  } else if (ev.type === "report") { S.report = ev; renderReport();
+  } else if (ev.type === "fallback") { S.fallback = ev.config || {}; renderReport();
+  } else if (ev.type === "error") { paintItem(addItem({ kind: "note", text: ev.text, thinking: "", error: true }, ev.t));
   } else if (ev.type === "done") {
     S.live = false; clearInterval(clockTimer); $("new").hidden = false; $("latest").hidden = true;
-    if (ev.status === "verified") setStatus("通過驗證", "ok"); else if (ev.status === "unverified") setStatus("有未驗證項目", "bad"); else setStatus("未完成", "bad");
+    setStatus(ev.status === "verified" ? "status_verified" : ev.status === "unverified" ? "status_unverified" : "status_failed", ev.status === "verified" ? "ok" : "bad");
   }
 }
+function feed(ev) { S.events.push(ev); apply(ev); }
 
-function clear() {
-  token++; S.items = []; S.sel = -1; S.follow = true; S.map = null; S.table = null; S.live = false;
-  clearInterval(clockTimer); clockBase = null;
-  $("trace").replaceChildren(); $("facts").replaceChildren(); $("ev").replaceChildren(); $("ev-cmd").textContent = ""; $("latest").hidden = true;
-  $("rep").replaceChildren(el("p", "empty", "模型交出報告後，每個數值都會標示有沒有通過自動驗證。通過的意思是：這個值逐字出現在工具的輸出裡，或規則實際命中了樣本。"));
-  document.querySelectorAll(".arc").forEach((a) => a.setAttribute("class", "arc"));
-  $("speed").textContent = "—"; $("clock").textContent = "—"; $("replay-tag").hidden = true; $("notice") && ($("notice").textContent = "");
-  drawMap(); return token;
+function resetView() {
+  Object.assign(S, { items: [], sel: -1, follow: true, map: null, table: null, sample: null, functions: null, stage: {}, report: null, fallback: null });
+  $("trace").replaceChildren(); $("ev").replaceChildren(); $("ev-cmd").textContent = ""; $("ev-title").textContent = t("title_evidence"); $("latest").hidden = true; $("speed-seg").hidden = true;
+  renderReport(); drawMap();
 }
+function clear() {
+  token++; S.events = []; S.live = false; S.replaying = false; clearInterval(clockTimer); clockBase = null; $("clock").textContent = "";
+  resetView(); S.status = ["status_idle", ""]; paintTop(); return token;
+}
+function applyStatic() {
+  document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+  document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t); });
+}
+function setLang(next) {
+  lang = next; store("perseus.lang", lang); applyStatic();
+  if (showingRun) {                       // rebuild the run on screen from its events, in the new language
+    const sel = S.sel, follow = S.follow, live = S.live; resetView(); S.follow = false;
+    for (const ev of S.events) apply(ev);
+    S.live = live; S.follow = follow; if (sel >= 0 && S.items[sel]) select(sel);
+  } else { renderReport(); if (homeState) renderHome(homeState); }
+  paintTop(); drawMap();
+}
+$("lang-zh").onclick = () => setLang("zh"); $("lang-en").onclick = () => setLang("en");
 
-/* ---------- start page: samples and past runs, as tables ---------- */
+/* ---------- start page: past runs and samples, as tables ---------- */
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Perseus": "1" }, body: JSON.stringify(body) } : {});
-  const data = await r.json(); if (!r.ok) throw new Error(data.error || "請求失敗"); return data;
+  const data = await r.json(); if (!r.ok) throw new Error(data.error || String(r.status)); return data;
 }
 const when = (id) => /^\d{8}-\d{6}/.test(id) ? id.slice(4, 6) + "/" + id.slice(6, 8) + " " + id.slice(9, 11) + ":" + id.slice(11, 13) : id;
-let homeState = null, rate = 4;
+const say = (key, e) => { const n = $("notice"); if (n) n.textContent = t(key, e && e.message ? e.message : e || ""); };
+const choice = (label, options, current, pick) => { const s = el("span", null, label); for (const [v, text] of options) { const b = el("button", "link" + (v === current ? " on" : ""), text); b.onclick = () => pick(v); s.append(b); } return s; };
 
 function renderHome(s) {
-  homeState = s; const ev = $("ev"); ev.replaceChildren(); $("ev-title").textContent = "樣本"; $("ev-cmd").textContent = "";
-  const box = el("div", "launch"), input = el("input"), go = el("button", "btn", "下載並分析");
-  input.type = "text"; input.maxLength = 64; input.spellcheck = false; input.placeholder = s.abuse_key ? "貼上 MalwareBazaar 的 SHA256，64 個字元" : "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY";
-  go.disabled = !!s.active || !s.abuse_key;
-  go.onclick = () => { const v = input.value.trim().toLowerCase(); if (!/^[0-9a-f]{64}$/.test(v)) { $("notice").textContent = "SHA256 應該是 64 個十六進位字元。"; return; } start("sha256", v); };
-  box.append(input, go); const notice = el("div"); notice.id = "notice"; ev.append(box, notice);
+  homeState = s; const ev = $("ev"); ev.replaceChildren(); $("ev-title").textContent = t("title_samples"); $("ev-cmd").textContent = "";
+  const box = el("div", "launch"), input = el("input"), go = el("button", "btn", t("download"));
+  input.type = "text"; input.maxLength = 64; input.spellcheck = false; input.placeholder = t(s.abuse_key ? "sha_ph" : "sha_ph_nokey"); go.disabled = !!s.active || !s.abuse_key;
+  go.onclick = () => { const v = input.value.trim().toLowerCase(); if (!/^[0-9a-f]{64}$/.test(v)) { say("bad_sha"); return; } start("sha256", v); };
+  box.append(input, go); const notice = el("div"); notice.id = "notice"; notice.setAttribute("role", "alert");
+  const opts = el("div", "opts"), iso = s.isolation, failed = iso ? iso.filter((c) => !c.ok) : [];
+  opts.append(choice(t("report_lang"), [["zh", "中文"], ["en", "English"]], reportLang, (v) => { reportLang = v; store("perseus.report", v); renderHome(homeState); }));
+  opts.append(el("span", failed.length ? "no" : null, !iso ? t("iso_unknown") : failed.length ? t("iso_bad", failed.map((c) => t("iso_" + c.check)).join(lang === "zh" ? "、" : ", ")) : t("iso_ok", iso.length)));
+  ev.append(box, opts, notice);
   if (s.runs.length) {
-    const head = el("div", "sec", "過去的分析，點一列重播"), sel = el("select");
-    for (const [v, t] of [[1, "原速"], [4, "4 倍速"], [16, "16 倍速"]]) { const o = el("option", null, t); o.value = v; sel.append(o); }
-    sel.value = String(rate); sel.onchange = () => { rate = Number(sel.value); }; head.append(sel);
-    ev.append(head, table(["時間", "樣本", "模型", "步數", "耗時", "結果"], s.runs.slice(0, 10).map((r) => { const row = tr("act", ["a", when(r.id)], ["m", short(r.sample || "", 22, 8)], ["d", r.model], ["r", String(r.steps)], ["r", mmss(r.seconds)], [r.status === "verified" ? "yes" : r.status === "running" ? "d" : "no", STATUS[r.status] || r.status]); row.onclick = () => replay(r.id).catch((e) => { $("notice").textContent = "無法重播：" + e.message; }); return row; })));
+    const head = h3(t("h_runs"), t("runs_hint")), sel = el("select");
+    for (const [v, key] of [[1, "speed1"], [4, "speed4"], [16, "speed16"]]) { const o = el("option", null, t(key)); o.value = v; sel.append(o); }
+    sel.value = String(rate); sel.onchange = () => { rate = Number(sel.value); }; sel.style.marginLeft = "1em"; head.append(sel);
+    ev.append(head, table([t("th_time"), t("th_sample"), t("th_model"), t("th_lang"), t("th_steps"), t("th_took"), t("th_result")], s.runs.slice(0, 10).map((r) => {
+      const row = tr("act", ["a", when(r.id)], ["m", short(r.sample || "", 22, 8)], ["d nw", r.model], ["d nw", r.lang === "en" ? "EN" : "中文"], ["r", String(r.steps)], ["r", mmss(r.seconds)], [r.status === "verified" ? "yes" : r.status === "running" ? "d" : "no", t("status_" + r.status)]);
+      row.onclick = () => replay(r.id).catch((e) => say("err_replay", e)); return row; })));
   }
-  ev.append(el("div", "sec", "隔離區裡的樣本，共 " + s.samples.length + " 個，點一列開始分析"));
-  ev.append(s.samples.length ? table(["樣本", "處理器", "加殼", "大小", "反編譯"], s.samples.map((x) => {
-    const row = tr("act", ["m", short(x.name, 24, 10)], ["d", x.machine ? x.machine + " " + x.bits + (x.endian === "big" ? " BE" : " LE") : ""], ["d", x.packer == null ? "" : x.packer === "none" ? "無" : x.packer.startsWith("UPX (") ? "UPX，header 被改過" : x.packer], ["r", x.size ? x.size.toLocaleString() : ""], [x.analysed ? "yes" : "d", x.analysed ? "已完成" : x.machine ? "尚未" : ""]);
-    row.onclick = () => { if (!s.active) start("inbox", x.name); }; return row; })) : el("p", "empty", "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。"));
+  ev.append(h3(t("h_samples"), t("count", s.samples.length) + (lang === "zh" ? "，" : ", ") + t("samples_hint")));
+  ev.append(s.samples.length ? table([t("th_sample"), t("th_cpu"), t("th_packer"), t("th_size"), t("th_decomp")], s.samples.map((x) => {
+    const row = tr("act", ["m", short(x.name, 24, 10)], ["d", x.machine ? cpu(x) : ""], ["d", x.packer == null ? "" : packer(x.packer, true)], ["r", x.size ? x.size.toLocaleString() : ""], ["d", x.analysed ? t("done") : x.machine ? t("notyet") : ""]);
+    row.onclick = () => { if (!s.active) start("inbox", x.name); }; return row; })) : el("p", "empty", t("empty_inbox")));
 }
 async function refresh() {
-  let s; try { s = await api("/api/state"); } catch (e) { $("ev").replaceChildren(el("p", "empty", "連不上 Perseus 後端：" + e.message)); return; }
-  if (!showingRun) { $("model").textContent = s.model || "未設定"; $("endpoint").textContent = s.endpoint || "—"; renderHome(s); }
+  let s; try { s = await api("/api/state"); } catch (e) { $("ev").replaceChildren(el("p", "empty", t("err_backend", e.message))); return; }
+  if (!showingRun) { $("model").textContent = s.model || "?"; $("endpoint").textContent = s.endpoint || ""; renderHome(s); }
   if (s.active && following !== s.active) follow(s.active);
 }
-function home() { clear(); following = null; showingRun = false; $("new").hidden = true; $("trace-empty").hidden = false; setStatus("待命"); refresh(); }
+function home() { clear(); following = null; showingRun = false; $("new").hidden = true; $("trace-empty").hidden = false; refresh(); }
 
 async function follow(run) {
-  const mine = clear(); following = run; showingRun = true; S.live = true; $("trace-empty").hidden = true; setStatus("準備中"); let cursor = 0;
+  const mine = clear(); following = run; showingRun = true; S.live = true; $("trace-empty").hidden = true; setStatus("status_prep", "run"); let cursor = 0;
   clockTimer = setInterval(() => { if (clockBase != null) $("clock").textContent = mmss((performance.now() - clockBase) / 1000); }, 500);
   for (;;) {
     let batch; try { batch = (await api("/api/events?run=" + encodeURIComponent(run) + "&since=" + cursor)).events; } catch (e) { batch = []; }
     if (mine !== token) return;
-    for (const ev of batch) { if (clockBase == null) clockBase = performance.now() - ev.t * 1000; apply(ev); }
+    for (const ev of batch) { if (clockBase == null) clockBase = performance.now() - ev.t * 1000; feed(ev); }
     cursor += batch.length; if (batch.some((ev) => ev.type === "done")) break;
     await new Promise((r) => setTimeout(r, 600));
   }
@@ -492,21 +609,22 @@ async function follow(run) {
 }
 async function replay(run) {
   const { events } = await api("/api/events?run=" + encodeURIComponent(run) + "&since=0");
-  const mine = clear(); following = null; showingRun = true; S.live = true; $("trace-empty").hidden = true; $("replay-tag").hidden = false; $("new").hidden = false; setStatus("準備中");
+  const mine = clear(); following = null; showingRun = true; S.live = true; S.replaying = true; $("trace-empty").hidden = true; $("new").hidden = false; setStatus("status_prep", "run");
   let prev = 0;
   for (const ev of events) {
     await new Promise((r) => setTimeout(r, Math.min((ev.t - prev) * 1000 / rate, 1200)));
     if (mine !== token) return;
-    prev = ev.t; $("clock").textContent = mmss(ev.t); apply(ev);
+    prev = ev.t; $("clock").textContent = mmss(ev.t); feed(ev);
   }
 }
-async function start(source, value) { try { follow((await api("/api/run", { source, value })).run); } catch (e) { $("notice").textContent = "無法開始：" + e.message; } }
+async function start(source, value) { try { follow((await api("/api/run", { source, value, lang: reportLang })).run); } catch (e) { say("err_start", e); } }
 
 $("new").onclick = home;
-drawMap(); refresh(); setInterval(() => { if (!showingRun) refresh(); }, 5000);
-// A link like /?replay=<run id>&rate=16 opens straight into a recorded run.
+applyStatic(); clear(); $("trace-empty").hidden = false; refresh(); setInterval(() => { if (!showingRun) refresh(); }, 5000);
+// A link like /?replay=<run id>&rate=16&lang=en opens straight into a recorded run.
 const wanted = new URLSearchParams(location.search);
-if (wanted.get("replay")) { rate = Number(wanted.get("rate")) || 4; replay(wanted.get("replay")).catch((e) => { $("ev").replaceChildren(el("p", "empty", "無法重播：" + e.message)); }); }
+if (wanted.get("lang") === "zh" || wanted.get("lang") === "en") setLang(wanted.get("lang"));
+if (wanted.get("replay")) { rate = Number(wanted.get("rate")) || 4; replay(wanted.get("replay")).catch((e) => { $("ev").replaceChildren(el("p", "empty", t("err_replay", e.message))); }); }
 </script>
 </body>
 </html>
