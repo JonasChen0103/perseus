@@ -254,7 +254,8 @@ The worker container runs with:
 - a read-only root filesystem and no host mounts
 - a `noexec` work directory, the only place a sample exists in the clear, and only while it is
   being unpacked or imported into Ghidra. Ghidra's temporary files are kept there as well and
-  removed with it, also when Ghidra is stopped at its time limit
+  removed with it, also when Ghidra is stopped, at its time limit or because the caller of the
+  analysis went away
 - samples and their memory images kept XOR-masked at rest, each file behind a fixed header, so
   that no file on disk starts as an executable, whatever a sample contains
 
@@ -266,16 +267,27 @@ Put your own samples into the inbox as a zip protected with the password `infect
 which MalwareBazaar delivers them. The worker also accepts a raw ELF file, because the test
 fixtures arrive that way, but a raw sample in the inbox is a runnable file on a volume that the
 networked app container mounts too, and the masking above does not cover it. The isolation checks
-report such a file, unless its name starts with `fixture-`. A file there that the worker cannot
-read fails the same check, since it could not be looked at, and the start page says which of the
-two it is. That check is a warning: it does not stop work.
+report such a file, also in a folder of the inbox or behind a link there, unless its name starts
+with `fixture-`. A file or folder there that the worker cannot read fails the same check, since it
+could not be looked at, and the start page says which of the two it is. That check is a warning:
+it does not stop work. The check on the worker's own store of samples does stop work, and what
+cannot be read there counts like a failure.
 
 On the networked side, the downloader stores the encrypted archive exactly as received and never
 opens it. For a sample asked for by SHA256, intake in the worker then checks that the archive
-holds the file with that hash, and refuses it otherwise. The model has read-only tools and its
-output is never executed. The viewer listens on `127.0.0.1` only, rejects requests with a foreign
-`Host` header and API requests that a browser marks as coming from another site, and renders
-everything derived from a sample as text.
+holds the file with that hash, and refuses it otherwise. Any archive in the inbox named
+`<sha256>.zip` is held to its name in the same way, however it got there and whether it is asked
+for by hash or picked from the list of samples. A refused archive is not deleted. It stays in
+quarantine under the name it was asked for and is refused each time, and that hash cannot be
+downloaded again until you remove the file by hand:
+
+```bash
+docker compose exec app rm -f /inbox/<sha256>.zip
+```
+
+The model has read-only tools and its output is never executed. The viewer listens on `127.0.0.1`
+only, rejects requests with a foreign `Host` header and API requests that a browser marks as
+coming from another site, and renders everything derived from a sample as text.
 
 The images are built from base images pinned by digest, the one that builds the test fixtures
 included. The Python packages are pinned to exact versions, without hashes, and the two font
@@ -311,6 +323,9 @@ Known limits:
   ChaCha20 are reported with the observed algorithm and left undecoded. Strings the model decodes
   itself, with any key other than the one the extractor found or from bytes away from the table it
   found, are not accepted in a report.
+- Within 2048 bytes of the table a decoding counts as evidence whatever the bytes are. Bytes there
+  that belong to no entry can still decode to a string of two characters by chance, and a report
+  that cites such a string passes.
 - When the XOR key is itself a printable character (stock Mirai's 0x22 is the double quote), that
   character is stored as a zero byte, and a zero byte also ends a string. A decoded string that
   contains the character can therefore come out in pieces, and a piece then passes for a value of

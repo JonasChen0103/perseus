@@ -9,6 +9,7 @@ Every tool is read-only with respect to the sample: nothing here executes it.
 from __future__ import annotations
 
 import bisect
+import errno
 import functools
 import glob
 import hashlib
@@ -19,6 +20,7 @@ import re
 import shutil
 import signal
 import socketserver
+import stat
 import subprocess
 import sys
 import time
@@ -40,6 +42,7 @@ RULE_BUDGET_S = 120  # one check_rule call, sample and clean files together; an 
 MAX_CODE = 6000      # characters of decompiled C per call; small on purpose, the model's context is limited
 STRING_REACH = 1024  # bytes past a read window that a string is followed to find where it really starts and ends
 _SHA = re.compile(r"[0-9a-f]{64}")
+_HASH_ZIP = re.compile(r"([0-9a-f]{64})\.zip")     # how MalwareBazaar and the downloader name an archive
 _CALL = re.compile(r"\b(FUN_[0-9a-fA-F]+)\s*\(")
 _IPV4_TEXT = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 _URLISH = re.compile(r"https?://|\b(?:[a-z0-9-]+\.)+(?:com|net|org|info|xyz|top|ru|cn|cc|su|io|me|pw|tk|ws|biz|club|online|site|live)\b", re.I)
@@ -84,6 +87,7 @@ _iso_cache: tuple[float, list[dict]] = (0.0, [])
 # Reported like the others but not enforced: the benign test fixtures arrive in the inbox as raw ELF
 # files, and a file the analyst put there is the analyst's to remove.
 _WARNINGS = {"inbox_no_raw_elf"}
+_ROOT_PROBE = "/usr/.perseus-probe"     # a file that isolation() tries to create, to see that it cannot
 
 
 def isolation() -> list[dict]:
@@ -98,29 +102,43 @@ def isolation() -> list[dict]:
 
     def root_writable() -> bool:
         try:
-            open("/usr/.perseus-probe", "w").close()
-            os.unlink("/usr/.perseus-probe")
+            open(_ROOT_PROBE, "w").close()
+            os.unlink(_ROOT_PROBE)
             return True
-        except OSError:
-            return False
+        except OSError as e:
+            # Only "read-only file system" shows that the root is one. A write refused for want of
+            # permission, as it is to anyone but root, says nothing about how the root is mounted.
+            return e.errno != errno.EROFS
 
-    def no_elf(listing) -> bool | None:
-        """True if none of the files that listing() gives starts as an ELF file, False if one does.
-        None if none that could be read does, but a file or the directory itself could not be
-        read: then not everything was looked at."""
-        try:
-            paths = list(listing())
-        except OSError:
-            return None
+    def no_elf(top: Path, exempt: str = "") -> bool | None:
+        """True if no file anywhere under top starts as an ELF file, False if one does. None if none
+        that could be looked at does, but not everything could: a directory that cannot be listed,
+        a file that cannot be read, a link to a directory, which is not followed. A link to a file
+        is read like the file. Files whose name starts with `exempt` are left out."""
         verdict: bool | None = True
-        for p in paths:
+        dirs = [str(top)]
+        while dirs:
             try:
-                if p.is_file() and not p.is_symlink():
-                    with open(p, "rb") as f:
-                        if f.read(4) == b"\x7fELF":
-                            return False
+                entries = list(os.scandir(dirs.pop()))
             except OSError:
                 verdict = None
+                continue
+            for e in entries:
+                try:
+                    mode = os.stat(e.path).st_mode      # of what a link leads to
+                    if stat.S_ISDIR(mode):
+                        if e.is_symlink():
+                            verdict = None
+                        else:
+                            dirs.append(e.path)
+                    elif stat.S_ISREG(mode) and not (exempt and e.name.startswith(exempt)):
+                        with open(e.path, "rb") as f:
+                            if f.read(4) == b"\x7fELF":
+                                return False
+                except FileNotFoundError:       # a link that leads nowhere
+                    pass
+                except OSError:
+                    verdict = None
         return verdict
 
     checks = [
@@ -130,11 +148,10 @@ def isolation() -> list[dict]:
         ("no_new_privileges", re.search(r"NoNewPrivs:\s*1", status) is not None),
         ("readonly_root", not root_writable()),
         ("work_noexec", "noexec" in mounts.get("/work", [])),
-        ("nothing_runnable_at_rest", no_elf(lambda: CACHE.glob("*/*"))),
+        ("nothing_runnable_at_rest", no_elf(CACHE)),
         # A sample belongs in the inbox as the password-protected zip it was shared in. A raw ELF
         # there is a runnable file on a volume that the networked container mounts too.
-        ("inbox_no_raw_elf", no_elf(lambda: [p for p in INBOX.iterdir() if not p.name.startswith("fixture-")])
-         if INBOX.is_dir() else True),
+        ("inbox_no_raw_elf", no_elf(INBOX, exempt="fixture-")),
     ]
     # A check that could not read what it is about was not made. It does not pass, and it says why.
     _iso_cache = (time.time(), [{"check": name, "ok": bool(ok), **({"unreadable": True} if ok is None else {})}
@@ -156,14 +173,14 @@ def _addr(v) -> int:
     """An address as hex, or as the decompiler's name for what is there (FUN_00401276, DAT_0044f550)."""
     try:
         return int(re.sub(r"^(?:[A-Za-z]+_)+", "", v.strip()), 16) if isinstance(v, str) else int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):      # OverflowError: an infinite number
         raise ToolError(f"bad address: {v!r} (use hex like 0x8048f00)") from None
 
 
 def _int(args: dict, name: str, default: int, lo: int, hi: int) -> int:
     try:
         return max(lo, min(hi, int(args.get(name, default))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ToolError(f"{name} must be a number") from None
 
 
@@ -340,10 +357,16 @@ def t_ingest(a: dict, emit) -> dict:
         data = raw.read_bytes()
         sha = hashlib.sha256(data).hexdigest()
         # An archive downloaded by hash is stored under the hash that was asked for, unopened. What
-        # it holds is first seen here, and anything else is refused before it is kept.
-        wanted = str(a.get("sha256") or "").strip().lower()
-        if wanted and wanted != sha:
-            raise ToolError(f"the archive does not hold the sample that was asked for: its SHA256 is {sha}")
+        # it holds is first seen here, and anything else is refused before it is kept. The name
+        # says which sample was asked for as well as the request does: a refused download stays in
+        # the inbox, and picked there by name it must not pass as the sample it is named after.
+        named = _HASH_ZIP.fullmatch(name.lower())
+        for wanted in (str(a.get("sha256") or "").strip().lower(), named.group(1) if named else ""):
+            if wanted and wanted != sha:
+                advice = (" The archive stays in the inbox under that name and is not deleted for you. Before that "
+                          f"hash can be downloaded again, remove it: docker compose exec app rm -f /inbox/{name}")
+                raise ToolError(f"{name} does not hold the sample that was asked for: the file in it has SHA256 "
+                                f"{sha}. It was not analysed." + (advice if named else ""))
         out = CACHE / sha
         if (out / "meta.json").exists():
             return json.loads((out / "meta.json").read_text(encoding="utf-8"))
@@ -390,15 +413,21 @@ def t_analyze(a: dict, emit) -> dict:
                    "-deleteProject", "-analysisTimeoutPerFile", "900"]
             with open(log_path, "w") as log:
                 # analyzeHeadless is a script that starts Java as a child. In its own process group,
-                # a timeout can stop both; killing the script alone leaves the JVM running.
-                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
-                while p.poll() is None:
-                    time.sleep(3)
-                    emit({"code": "ghidra", "seconds": int(time.time() - t0)})
-                    if time.time() - t0 > GHIDRA_TIMEOUT_S:
-                        os.killpg(p.pid, signal.SIGKILL)
-                        p.wait()
-                        raise ToolError("Ghidra timed out")
+                # both can be stopped; killing the script alone leaves the JVM running.
+                proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+                try:
+                    while proc.poll() is None:
+                        time.sleep(3)
+                        emit({"code": "ghidra", "seconds": int(time.time() - t0)})
+                        if time.time() - t0 > GHIDRA_TIMEOUT_S:
+                            raise ToolError("Ghidra timed out")
+                finally:
+                    # Still running here, it is stopped: at its time limit, or because the caller went
+                    # away and emit() failed. Left alone it would go on past this call, and write the
+                    # sample's memory image into /work after the directories below are removed.
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
             if not (outd / "dump.json").exists():
                 tail = log_path.read_text(errors="replace")[-1500:]
                 raise ToolError(f"Ghidra could not analyse the sample:\n{tail}")
@@ -688,18 +717,27 @@ class Handler(socketserver.StreamRequestHandler):
         self.wfile.flush()
 
     def handle(self) -> None:
-        for line in self.rfile:
-            try:
-                req = json.loads(line)
-                fn = TOOLS.get(req.get("tool"))
-                if fn is None:
-                    raise ToolError(f"unknown tool {req.get('tool')!r}")
-                result = fn(req.get("args") or {}, lambda info: self._send({"progress": info}))
-                self._send({"ok": True, "result": result})
-            except (ToolError, intake.IntakeError) as e:
-                self._send({"ok": False, "error": str(e)})
-            except Exception as e:  # keep serving; the caller sees what broke
-                self._send({"ok": False, "error": f"internal error: {type(e).__name__}: {e}"})
+        try:
+            for line in self.rfile:
+                try:
+                    req = json.loads(line)
+                    fn = TOOLS.get(req.get("tool"))
+                    if fn is None:
+                        raise ToolError(f"unknown tool {req.get('tool')!r}")
+                    result = fn(req.get("args") or {}, lambda info: self._send({"progress": info}))
+                    self._send({"ok": True, "result": result})
+                except (ToolError, intake.IntakeError) as e:
+                    self._send({"ok": False, "error": str(e)})
+                except Exception as e:  # keep serving; the caller sees what broke
+                    self._send({"ok": False, "error": f"internal error: {type(e).__name__}: {e}"})
+        except ConnectionError:     # the caller went away, so there is nobody to tell: on to the next one
+            pass
+
+
+class Server(socketserver.UnixStreamServer):
+    # Callers wait in this queue while one request is served, and one that finds it full is turned
+    # away at once. The default of 5 is filled within seconds by the start page asking for news.
+    request_queue_size = 64
 
 
 def main() -> None:
@@ -707,7 +745,7 @@ def main() -> None:
     if os.path.exists(SOCK):
         os.unlink(SOCK)
     os.umask(0o077)
-    with socketserver.UnixStreamServer(SOCK, Handler) as srv:
+    with Server(SOCK, Handler) as srv:
         print("worker ready on", SOCK, flush=True)
         srv.serve_forever()
 
@@ -715,7 +753,9 @@ def main() -> None:
 def demo() -> None:
     """Self-check of what only this side can test; run it inside the worker container:
     python3 -m perseus.worker demo. It works in a temporary directory under /work, not in /cache."""
-    global INBOX, CACHE, WORK, RULE_BUDGET_S, GHIDRA_TIMEOUT_S, _iso_cache
+    global INBOX, CACHE, WORK, RULE_BUDGET_S, GHIDRA_TIMEOUT_S, _iso_cache, _ROOT_PROBE
+    import io
+    import socket
     import tarfile
     import tempfile
     import zipfile
@@ -736,6 +776,13 @@ def demo() -> None:
         (CACHE / ("0" * 64)).mkdir()
         (CACHE / ("0" * 64) / "mem.dat").write_bytes(_seal(hostile))
         assert all(c["ok"] for c in isolation()), isolation()
+        # The root is read-only if a write to it fails for that reason. In a folder that is merely
+        # not ours to write to, the same write fails as well, and that shows nothing.
+        (root / "locked").mkdir(mode=0o500)
+        probe, _ROOT_PROBE = _ROOT_PROBE, str(root / "locked" / "probe")
+        _iso_cache = (0.0, [])
+        assert [c["check"] for c in isolation() if not c["ok"]] == ["readonly_root"], isolation()
+        _ROOT_PROBE = probe
         # A raw ELF in the inbox is reported, and work goes on; the fixtures are expected there.
         (INBOX / "fixture-demo").write_bytes(b"\x7fELF" + bytes(60))
         _iso_cache = (0.0, [])
@@ -745,31 +792,74 @@ def demo() -> None:
         assert [c["check"] for c in isolation() if not c["ok"]] == ["inbox_no_raw_elf"], isolation()
         _require_isolation()
         (INBOX / "sample.elf").unlink()
-        # A file that cannot be read was not checked, nor was anything in an inbox that cannot be
-        # listed. In the inbox that is said, and work goes on. The cache holds only the worker's
-        # own files, and there it stops work.
-        (INBOX / "private.zip").write_bytes(b"PK")
-        for locked in (INBOX / "private.zip", INBOX):
-            os.chmod(locked, 0)
+        # One in a folder of the inbox is found too, and so is one that a link in the inbox leads to.
+        (INBOX / "sub").mkdir()
+        os.symlink(root / "sample.elf", INBOX / "link")
+        for hidden in (INBOX / "sub" / "sample.elf", root / "sample.elf"):
+            hidden.write_bytes(b"\x7fELF" + bytes(60))
+            _iso_cache = (0.0, [])
+            assert [c for c in isolation() if not c["ok"]] == [{"check": "inbox_no_raw_elf", "ok": False}], hidden
+            hidden.unlink()
+        _iso_cache = (0.0, [])
+        assert all(c["ok"] for c in isolation()), isolation()       # an empty folder, and a link that now leads nowhere
+        (INBOX / "link").unlink()
+        os.symlink(CACHE, INBOX / "link")                           # to a folder: not followed, so not looked at
+        _iso_cache = (0.0, [])
+        assert [c for c in isolation() if not c["ok"]] == [{"check": "inbox_no_raw_elf", "ok": False, "unreadable": True}]
+        (INBOX / "link").unlink()
+        # What could not be looked at was not checked: a file that cannot be read, an inbox that
+        # cannot be listed, or one that can be listed and not entered. In the inbox that is said,
+        # and work goes on. The cache holds only the worker's own files, and there it stops work,
+        # whether it is a stored file, a sample's folder or the cache itself that cannot be read.
+        (INBOX / "sub" / "private.zip").write_bytes(b"PK")
+        for locked, mode in ((INBOX / "sub" / "private.zip", 0), (INBOX / "sub", 0), (INBOX, 0), (INBOX, 0o400)):
+            os.chmod(locked, mode)
             _iso_cache = (0.0, [])
             try:
                 assert [c for c in isolation() if not c["ok"]] == \
-                    [{"check": "inbox_no_raw_elf", "ok": False, "unreadable": True}], (locked.name, isolation())
+                    [{"check": "inbox_no_raw_elf", "ok": False, "unreadable": True}], (locked.name, mode, isolation())
                 _require_isolation()
             finally:
                 os.chmod(locked, 0o700)
-        (INBOX / "private.zip").unlink()
-        os.chmod(CACHE / ("0" * 64) / "mem.dat", 0)
+        shutil.rmtree(INBOX / "sub")
+        for locked in (CACHE / ("0" * 64) / "mem.dat", CACHE / ("0" * 64), CACHE):
+            os.chmod(locked, 0)
+            _iso_cache = (0.0, [])
+            try:
+                _require_isolation()
+                raise AssertionError(f"work went on with {locked.name} in the cache that could not be checked")
+            except ToolError as e:
+                assert "nothing_runnable_at_rest" in str(e), e
+            finally:
+                os.chmod(locked, 0o700)
         _iso_cache = (0.0, [])
-        try:
-            _require_isolation()
-            raise AssertionError("work went on with a stored file that could not be checked")
-        except ToolError as e:
-            assert "nothing_runnable_at_rest" in str(e), e
-        os.chmod(CACHE / ("0" * 64) / "mem.dat", 0o600)
-        _iso_cache = (0.0, [])
+        assert all(c["ok"] for c in isolation()), isolation()
 
         assert _clip("see evil.example.org now", 12) == "see " and _clip("short", 12) == "short"
+        for parse in (lambda v: _int({"n": v}, "n", 1, 0, 9), _addr):       # no number: the caller's mistake, not ours
+            for v in (float("inf"), float("nan"), None):
+                try:
+                    parse(v)
+                    raise AssertionError(f"{v} was taken for a number")
+                except ToolError:
+                    pass
+
+        # Callers wait in the server's queue while it is busy, more of them than a few. One that has
+        # gone away by the time it is answered ends its own connection, quietly, and nothing else.
+        with Server(str(root / "sock"), Handler) as srv:
+            waiting = [socket.socket(socket.AF_UNIX) for _ in range(20)]
+            for s in waiting:
+                s.settimeout(1)
+                s.connect(srv.server_address)       # BlockingIOError when the queue is full
+                s.close()
+
+        class Gone(io.BytesIO):
+            def write(self, data):
+                raise BrokenPipeError
+
+        handler = Handler.__new__(Handler)
+        handler.rfile, handler.wfile = io.BytesIO(b'{"tool": "isolation"}\n'), Gone()
+        handler.handle()
 
         # A made-up sample: whatever window a read asks for, it never cuts a string or a line of code.
         host, key = b"cnc.example.test", 0x54
@@ -777,6 +867,12 @@ def demo() -> None:
         table = b"\x00".join(enc(s + b"\0") for s in (host, b"/proc/", b"/exe", b"/fd", b"/maps")) + b"\x00"
         long = 0x1000 + 19 + len(table)                 # where a run of 3000 printable bytes starts
         mem = b"\x01\x02" + host + b"\x00" + table + b"z" * 3000 + b"\x00" + enc(b"far.example.test\0") + b"\x00"
+        # Around that: empty space in front, so that a read can end at the table without starting
+        # there. Behind it a string that nothing refers to, and far from both the four that one
+        # function refers to, which makes them the credentials.
+        pad, creds = 0x900, long + 3001 + 18 + 6 + 3001
+        mem = bytes(pad) + mem + enc(b"other") + b"\x00" + b"z" * 3000 + b"\x00" \
+            + b"".join(enc(s) + b"\x00" for s in (b"root", b"toor", b"pass", b"1234"))
         # three blocks, each starting where the one before stops: "evil." and "duckdns.org" are one string
         joined = (b"\x00evil.", b"duckdns.org\x00", b"next.example\x00")
         code = "void FUN_00001276(void)\n{\n" + "  a = 1;\n" * 5 + "  b = " + "9" * 7000 + ";\n}\n"
@@ -785,9 +881,9 @@ def demo() -> None:
         (made / "meta.json").write_text("{}")
         (made / "mem.dat").write_bytes(_seal(mem + b"".join(joined)))
         (made / "dump.json").write_text(json.dumps({
-            "arch": "demo", "data_refs": {},
+            "arch": "demo", "data_refs": {str(creds + 5 * i): [0x2000] for i in range(4)},
             "strings": [{"addr": 0x1002, "value": ("a " + "host.example." * 40)[:400]}],
-            "blocks": [{"name": "m", "start": 0x1000, "size": len(mem), "off": 0, "w": False, "x": False},
+            "blocks": [{"name": "m", "start": 0x1000 - pad, "size": len(mem), "off": 0, "w": False, "x": False},
                        {"name": "a", "start": 0x9000, "size": 6, "off": len(mem), "w": False, "x": False},
                        {"name": "b", "start": 0x9006, "size": 12, "off": len(mem) + 6, "w": False, "x": False},
                        {"name": "c", "start": 0x9012, "size": 13, "off": len(mem) + 18, "w": False, "x": False}],
@@ -805,6 +901,13 @@ def demo() -> None:
         assert not t_try_decode({**at, "addr": hex(0x1000 + 19 + 4), "length": 4, "key": "55"}, quiet)["key_confirmed"]
         far = t_try_decode({**at, "addr": hex(long + 3001), "length": 4, "key": "54"}, quiet)
         assert far["decoded_strings"] == ["far.example.test"] and far["key_confirmed"] and far["not_evidence"], far
+        # The table is what the extractor listed: its entries and the credentials, wherever those
+        # lie, and not the other strings it decoded. A read counts if both its ends are near, so
+        # neither of these does: the first starts near the table, the second ends near it.
+        listed = t_try_decode({**at, "addr": hex(creds), "length": 4, "key": "54"}, quiet)
+        assert listed["decoded_strings"] == ["root"] and "not_evidence" not in listed, listed
+        for start in (long + mirai.TABLE_MARGIN - 200, 0x1000 + 19 - mirai.TABLE_MARGIN - 100):
+            assert t_try_decode({**at, "addr": hex(start), "length": 512, "key": "54"}, quiet)["not_evidence"], hex(start)
         assert t_strings(at, quiet)["strings"][0]["value"] == "a ", "a string cut at 400 characters keeps no half word"
         first = t_decompile({**at, "addr": "0x2000", "offset": 12}, quiet)          # 12 is inside the function's name
         assert first["code"].startswith("void FUN_00001276") and first["code"].endswith("a = 1;\n"), first["code"][-40:]
@@ -827,6 +930,18 @@ def demo() -> None:
             meta = t_ingest({"name": "ok.zip", "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest().upper()}, quiet)
             stored = (CACHE / meta["sha256"] / "sample.dat").read_bytes()
             assert stored.startswith(_SEALED) and len(_unseal(stored)) == meta["unpacked_size"], meta
+            # An archive named after a hash is held to its name as well, in whichever case it is
+            # written and whatever hash comes with the request. Refused, it stays where it is.
+            right, wrong = meta["sha256"], "A" * 64 + ".zip"
+            shutil.copyfile(INBOX / "ok.zip", INBOX / wrong)
+            for request in ({}, {"sha256": right}):
+                try:
+                    t_ingest({"name": wrong, **request}, quiet)
+                    raise AssertionError("an archive named after one sample and holding another was accepted")
+                except ToolError as e:
+                    assert f"rm -f /inbox/{wrong}" in str(e) and (INBOX / wrong).exists(), e
+            os.rename(INBOX / wrong, INBOX / f"{right}.zip")
+            assert t_ingest({"name": f"{right}.zip"}, quiet)["sha256"] == right
             with tarfile.open(INBOX / "tar.zip", "w") as z:                # 7-Zip must not fall back to other formats
                 z.add(fixture, "sample")
             try:
@@ -855,8 +970,9 @@ def demo() -> None:
             assert res["matches_sample"] and "timed_out" not in res and res["clean_files_checked"] > 300, res
             assert not res["false_positives"], res
 
-        # Ghidra killed at its time limit leaves no file and no process behind. The largest fixture
-        # already analysed is used, so that Ghidra is still at work when the limit passes.
+        # Ghidra stopped, because its caller went away or at its time limit, leaves no file and no
+        # process behind. The largest fixture already analysed is used, so that Ghidra is still at
+        # work when the limit passes.
         done = [json.loads(m.read_text(encoding="utf-8")) for m in cache.glob("*/meta.json")]
         done = sorted((m for m in done if m["name"].startswith("fixture-")), key=lambda m: m["unpacked_size"])
         killed = "no fixture in the cache, Ghidra time limit not tested"
@@ -865,19 +981,48 @@ def demo() -> None:
             (CACHE / sha).mkdir(exist_ok=True)
             for name in ("meta.json", "sample.dat"):
                 shutil.copyfile(cache / sha / name, CACHE / sha / name)
-            GHIDRA_TIMEOUT_S = 20
+
+            def running() -> bool:
+                """True while a process that was started with this demo's work directory is alive."""
+                for p in glob.glob("/proc/[0-9]*/cmdline"):
+                    try:
+                        if str(WORK).encode() in Path(p).read_bytes():
+                            return True
+                    except OSError:         # it ended while the list was being read
+                        pass
+                return False
+
+            def nothing_left() -> None:
+                time.sleep(1)
+                assert not running(), "Ghidra was left running"
+                left = sorted(p.name for p in WORK.iterdir())
+                assert left in (["ghidra.log", "home"], ["home"]), left
+                assert not glob.glob("/tmp/*/*") + glob.glob("/var/tmp/*/*"), "Ghidra or Java left files outside /work"
+                states = [Path(p).read_text().rsplit(")", 1)[1].split()[0] for p in glob.glob("/proc/[0-9]*/stat")]
+                assert "Z" not in states, "a killed process was not reaped; the container needs an init (init: true)"
+
+            at_work = []
+
+            def gone(info):                 # the fourth progress message finds the connection closed; by then
+                at_work.append(running())   # Ghidra has loaded the program and would go on without its files
+                if len(at_work) == 4:
+                    raise BrokenPipeError
+
             try:
-                t_analyze({"sha256": sha}, quiet)
-                killed = "Ghidra finished within the limit, kill not tested"
-            except ToolError as e:
-                assert "timed out" in str(e), e
-                killed = "Ghidra killed at the limit"
-            time.sleep(1)
-            left = sorted(p.name for p in WORK.iterdir())
-            assert left in (["ghidra.log", "home"], ["home"]), left
-            assert not glob.glob("/tmp/*/*") + glob.glob("/var/tmp/*/*"), "Ghidra or Java left files outside /work"
-            states = [Path(p).read_text().rsplit(")", 1)[1].split()[0] for p in glob.glob("/proc/[0-9]*/stat")]
-            assert "Z" not in states, "a killed process was not reaped; the container needs an init (init: true)"
+                t_analyze({"sha256": sha}, gone)
+                killed = "Ghidra finished before its caller went away, stopping it not tested"
+            except BrokenPipeError:
+                assert all(at_work), "Ghidra was not at work when its caller went away"
+                killed = "Ghidra stopped when its caller went away"
+                nothing_left()
+                GHIDRA_TIMEOUT_S = 20
+                try:
+                    t_analyze({"sha256": sha}, quiet)
+                    killed += "; it finished within the limit, kill not tested"
+                except ToolError as e:
+                    assert "timed out" in str(e), e
+                    killed += ", and killed at the limit"
+            nothing_left()
         print(f"worker ok ({killed})")
     finally:
         shutil.rmtree(root, ignore_errors=True)

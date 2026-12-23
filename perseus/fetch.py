@@ -76,7 +76,8 @@ def recent(signature: str = "Mirai", limit: int = 30) -> list[dict]:
     if data.get("query_status") != "ok":
         raise FetchError(f"MalwareBazaar: {str(data.get('query_status'))[:200]}: {str(data.get('data', ''))[:160]}")
     rows = data.get("data")
-    return [{"sha256": d["sha256_hash"], "first_seen": d.get("first_seen"), "size": d.get("file_size"),
+    # first_seen is shown as text; a reply may hold any JSON value there
+    return [{"sha256": d["sha256_hash"], "first_seen": str(d.get("first_seen") or ""), "size": d.get("file_size"),
              "signature": d.get("signature"), "tags": d.get("tags") or []}
             for d in (rows if isinstance(rows, list) else [])
             if isinstance(d, dict) and d.get("file_type") == "elf" and isinstance(d.get("sha256_hash"), str)][:limit]

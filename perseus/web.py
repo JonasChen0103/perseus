@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, obj, code: int = 200) -> None:
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        self._send(code, pipeline.to_json(obj).encode(), "application/json; charset=utf-8")
 
     def _host_ok(self) -> bool:
         if _LOCAL_HOST.fullmatch(self.headers.get("Host") or ""):
@@ -188,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
             if doc is None:
                 self._json({"error": "that run has no report"}, 404)
             else:
-                self._send(200, json.dumps(doc, ensure_ascii=False, indent=1).encode(), "application/stix+json; version=2.1",
+                self._send(200, pipeline.to_json(doc, indent=1).encode(), "application/stix+json; version=2.1",
                            attachment=f"perseus-{run_id}.stix.json")
         else:
             self._json({"error": "not found"}, 404)

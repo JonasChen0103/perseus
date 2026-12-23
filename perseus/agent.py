@@ -94,6 +94,10 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                 args = json.loads(tc["function"]["arguments"] or "{}")
                 if not isinstance(args, dict):
                     raise ValueError
+                # Python also reads NaN and Infinity, which are not JSON, and 1e999 as infinity. Such
+                # a number has no place in a tool call, and written to the event log as it is, it
+                # would make the log unreadable for the viewer.
+                json.dumps(args, allow_nan=False)
             except (ValueError, RecursionError):        # not JSON, or JSON nested too deep to parse
                 args, bad = {}, True
             else:
@@ -102,7 +106,8 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                   "args": {k: v for k, v in args.items() if k != "why"}})
 
             if bad:
-                ok, content = False, "ERROR: the tool arguments were not valid JSON. Call the tool again."
+                ok, content = False, ("ERROR: the tool arguments were not valid JSON, or held a number "
+                                      "that is not finite. Call the tool again.")
             elif name == "submit_report":
                 submits += 1
                 result = verify.verify(args, evidence, sha256)

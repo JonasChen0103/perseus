@@ -8,8 +8,8 @@ rejected, and the corrected one accepted.
 After that it tries the other ways around verification that were once open: cutting a piece out of a
 longer value with a read window, decoding with a key of its own choosing or away from the table, and
 report items that share a check. It ends with the model stage failing in several ways, a download
-that holds another file than the one asked for, and the viewer's backend and the downloader given
-requests and replies they must refuse.
+that holds another file than the one asked for, the viewer's backend and the downloader given
+requests and replies they must refuse, and a worker too busy to take another caller.
 
   python3 -m perseus.selftest [inbox file]        default: fixture-x64
 """
@@ -20,8 +20,11 @@ import io
 import json
 import re
 import shutil
+import socket
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from . import agent, census, client, fetch, llm, pipeline, stix, tools, verify, web
@@ -79,6 +82,11 @@ def scripted_chat(messages: list[dict], tools: list[dict], on_text=None, session
         report["mitre_attack"].append({"id": "T9999", "evidence": "none"})
         return _call("submit_report", why="提交報告（故意夾帶捏造的位址和函式）", **report), "", stats
     return _call("submit_report", why="拿掉被退回的項目後重新提交", **report), "", stats
+
+
+def _bare_word(word: str):
+    """For json.loads(parse_constant=): NaN and Infinity are words Python writes and JSON does not have."""
+    raise ValueError(f"{word} is not JSON")
 
 
 def report_c2(events: list[dict]) -> str:
@@ -171,6 +179,11 @@ def model_failures(name: str, sha: str) -> None:
             msg = _call("strings")
             msg["tool_calls"][0]["function"]["arguments"] = "[" * 100000
             return msg, "", stats
+        if turn == 2:       # numbers that JSON cannot hold: Python reads 1e999 as infinity, and NaN as it stands
+            msg = _call("strings")
+            msg["tool_calls"] = [{**msg["tool_calls"][0], "function": {"name": "strings", "arguments": arguments}}
+                                 for arguments in ('{"limit": 1e999}', '{"offset": [{"n": NaN}]}')]
+            return msg, "", stats
         # three characters that JSON leaves as they are and that some readers take for a line break
         return {"role": "assistant", "content": "done\u2028\u2029\x85"}, "", stats
 
@@ -179,10 +192,11 @@ def model_failures(name: str, sha: str) -> None:
         msg["tool_calls"] *= 2 * agent.MAX_CALLS        # in one turn, twice the calls a whole run may make
         return msg, "", stats
 
+    assert agent.MAX_CALLS == 3 * agent.MAX_STEPS, "the README gives the limit as three times the turns"
     runs, pipeline.RUNS = pipeline.RUNS, Path(tempfile.mkdtemp())      # these runs are not worth keeping
     download, recent = fetch.download, fetch.recent
     try:
-        for chat, reason, calls in ((down, "error", 0), (broken, "error", 0), (garbled, "no_report", 2),
+        for chat, reason, calls in ((down, "error", 0), (broken, "error", 0), (garbled, "no_report", 4),
                                     (flood, "no_report", agent.MAX_CALLS)):
             llm.chat = chat
             events: list[dict] = []
@@ -197,11 +211,30 @@ def model_failures(name: str, sha: str) -> None:
             # splitlines() breaks at more than "\n": the log must be one event to a line for such a reader too
             logged = (pipeline.RUNS / run_id / "events.jsonl").read_text(encoding="utf-8").splitlines()
             assert [json.loads(line)["type"] for line in logged] == [e["type"] for e in events]
-        # A log written before those characters were escaped holds them as they are, and still loads whole.
+            json.dumps(events, allow_nan=False)     # ValueError if an event holds a number that JSON cannot
+        # Should such a number reach an event all the same (an endpoint's token counts, a log from
+        # before the call above was refused), it is written, and sent to the viewer, as null.
+        log = pipeline.EventLog("nan")
+        log.emit({"type": "say", "tok_s": float("nan"), "seen": [float("inf")]})
+        assert json.loads(log.path.read_text(encoding="utf-8"), parse_constant=_bare_word)["seen"] == [None]
+        log.path.write_text('{"type": "sample", "sha256": "%s", "size": 1e999}\n{"type": "report", "report": {}, '
+                            '"verification": {"checks": []}, "t": -Infinity}\n' % sha, encoding="utf-8")
+        for path in ("/api/events?run=nan", "/api/stix?run=nan"):
+            wire = _Wire(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n\r\n".encode())
+            web.Handler(wire, ("127.0.0.1", 0), None)
+            head, _, body = wire.sent.getvalue().partition(b"\r\n\r\n")
+            assert head.split()[1] == b"200" and json.loads(body, parse_constant=_bare_word), path
+
+        # A log written before those characters were escaped holds them as they are, and still loads
+        # whole. A write that was cut short costs its own line and no more, also when it ends inside
+        # a character, and a line that is no event ends the log in the same way.
         (pipeline.RUNS / "old").mkdir()
-        (pipeline.RUNS / "old" / "events.jsonl").write_text(
-            '{"type": "say", "text": "a\u2028b\u2029c\x85d"}\n{"type": "done", "status": "failed"}\n', encoding="utf-8")
+        whole = '{"type": "say", "text": "a\u2028b\u2029c\x85d"}\n{"type": "done", "status": "failed"}\n'
+        (pipeline.RUNS / "old" / "events.jsonl").write_bytes((whole + '{"type": "say", "text": "\u5b57').encode()[:-1])
         assert [e["type"] for e in web._events("old")] == ["say", "done"], "the log was cut inside an event"
+        for junk in ("123", "[" * 100000):
+            (pipeline.RUNS / "old" / "events.jsonl").write_text('{"type": "meta"}\n%s\n{"type": "done"}\n' % junk)
+            assert [e["type"] for e in web._events("old")] == ["meta"], junk[:9]
 
         # Asked for by SHA256, the archive that arrives must hold that sample. Here whatever is asked
         # for, the fixture arrives: under another hash it is refused at intake, under its own it goes on.
@@ -221,6 +254,37 @@ def model_failures(name: str, sha: str) -> None:
         fetch.download, fetch.recent = download, recent
         shutil.rmtree(pipeline.RUNS)
         pipeline.RUNS = runs
+
+
+def full_queue() -> None:
+    """A worker whose queue of callers is full is busy, not gone: a call waits for a place in it,
+    for as long as its own timeout allows."""
+    sock, folder = client.SOCK, tempfile.mkdtemp()
+    client.SOCK = f"{folder}/worker.sock"
+    try:
+        with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as first:
+            server.bind(client.SOCK)
+            server.listen(0)                    # room for one caller
+            first.connect(client.SOCK)
+            began = time.monotonic()
+            try:
+                client.call("x", timeout=0.3)
+                raise AssertionError("a call got through a full queue")
+            except client.WorkerError as e:     # what the start page takes for "busy"
+                assert isinstance(e.__cause__, BlockingIOError) and time.monotonic() - began >= 0.3, repr(e.__cause__)
+
+            def serve() -> None:
+                time.sleep(0.3)
+                server.accept()[0].close()      # the caller in front is done
+                with server.accept()[0] as caller:
+                    caller.makefile("rb").readline()
+                    caller.sendall(b'{"ok": true, "result": 7}\n')
+
+            threading.Thread(target=serve, daemon=True).start()
+            assert client.call("x", timeout=5) == 7
+    finally:
+        client.SOCK = sock
+        shutil.rmtree(folder)
 
 
 class _Wire:
@@ -266,8 +330,9 @@ def outside_requests() -> None:
     call, shown = client.call, web._isolation()
     try:
         assert shown, "the worker did not report its isolation checks"
-        client.call = unanswered(TimeoutError())
-        assert web._isolation() == shown
+        for busy in (TimeoutError(), BlockingIOError()):        # no answer in time, no place in its queue
+            client.call = unanswered(busy)
+            assert web._isolation() == shown, busy
         client.call = unanswered(None)
         assert web._isolation() is None, "a failed isolation check still shows the earlier result"
     finally:
@@ -276,8 +341,9 @@ def outside_requests() -> None:
     post = fetch._post
     try:
         long = json.dumps({"query_status": "x" * 100000}).encode()
-        rows = json.dumps({"query_status": "ok", "data": [1, {"file_type": "elf"}, {"file_type": "elf", "sha256_hash": 5},
-                                                         {"file_type": "elf", "sha256_hash": "0" * 64}]}).encode()
+        rows = json.dumps({"query_status": "ok", "data": [
+            1, {"file_type": "elf"}, {"file_type": "elf", "sha256_hash": 5},
+            {"file_type": "elf", "sha256_hash": "0" * 64, "first_seen": 5}]}).encode()     # a date is expected there
         for body in (b"[1]", b'"x"', b"null", b"\xff", b"[" * 100000, long):
             fetch._post = lambda fields, body=body: body
             for ask in (lambda: fetch.download("0" * 64), fetch.recent):
@@ -288,7 +354,7 @@ def outside_requests() -> None:
                     assert len(str(e)) < 400, len(str(e))
         for body in (b'{"query_status": "ok", "data": "x"}', b'{"query_status": "ok"}', rows):
             fetch._post = lambda fields, body=body: body
-            assert [s["sha256"] for s in fetch.recent()] == ["0" * 64] * (body is rows), body[:60]
+            assert [(s["sha256"], s["first_seen"]) for s in fetch.recent()] == [("0" * 64, "5")] * (body is rows), body[:60]
     finally:
         fetch._post = post
 
@@ -356,6 +422,7 @@ def main(name: str) -> None:
 
     model_failures(name, sha)
     outside_requests()
+    full_queue()
     print(f"selftest ok: {name}: invented C2 rejected, corrected report accepted, {passed} checks passed")
 
 
