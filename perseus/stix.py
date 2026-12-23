@@ -42,16 +42,22 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
     if not sample or not final:
         return None
     report = final["report"]
-    passed = {(c["kind"], c["value"]) for c in final["verification"]["checks"] if c["ok"]}
+    # A check is matched to its report item by kind and shown value. Two items can share both: one
+    # host written in two ways, two long strings alike in their first 200 characters. If either of
+    # them failed, neither is exported.
+    checks = final["verification"]["checks"]
+    passed = ({(c["kind"], c["value"]) for c in checks if c["ok"]}
+              - {(c["kind"], c["value"]) for c in checks if not c["ok"]})
     m = re.match(r"(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)", run_id)
     when = "{}-{}-{}T{}:{}:{}.000Z".format(*m.groups()) if m else time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
     objects: list[dict] = []
 
     def made(kind: str, key: str, **props) -> str:
-        """Adds an object of ours; the same run always gives it the same id."""
+        """Adds an object of ours, once; the same run always gives it the same id."""
         obj = {"type": kind, "spec_version": "2.1", "id": _own(kind, run_id, key),
                "created": when, "modified": when, **props}
-        objects.append(obj)
+        if all(o["id"] != obj["id"] for o in objects):      # e.g. the link to an address that has two roles
+            objects.append(obj)
         return obj["id"]
 
     def link(source: str, verb: str, target: str) -> None:
@@ -71,15 +77,21 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
     for kind, key in verify.ENDPOINTS:
         if kind not in _ROLE:           # a decoy is there to mislead; it is not an indicator
             continue
+        listed: set = set()
         for ep in report.get(key) or []:
             addr, port = ep["address"], ep.get("port")
-            if (kind, f"{addr}:{port}" if port else addr) not in passed:
+            if (kind, f"{addr}:{port}" if port else addr) not in passed or (addr, port) in listed:
                 continue
-            sco = "ipv4-addr" if re.fullmatch(r"[\d.]+", addr) else "domain-name"
+            sco = "ipv4-addr" if re.fullmatch(r"[0-9.]+", addr) else "domain-name"
             seen = _observable(sco, value=addr)
             if seen not in objects:
                 objects.append(seen)
-            indicator = made("indicator", f"{kind}:{addr}", name=f"{_ROLE[kind]} {addr}" + (f":{port}" if port else ""),
+            # The same address on a second port is a second indicator and needs its own id. The
+            # first keeps the id that earlier exports of this run gave it.
+            again = f":{port}" if any(a == addr for a, _ in listed) else ""
+            listed.add((addr, port))
+            indicator = made("indicator", f"{kind}:{addr}{again}",
+                             name=f"{_ROLE[kind]} {addr}" + (f":{port}" if port else ""),
                              description=(f"TCP port {port}. " if port else "") + _HOW, indicator_types=["malicious-activity"],
                              pattern=f"[{sco}:value = '{addr}']", pattern_type="stix", valid_from=when)
             link(indicator, "indicates", malware)

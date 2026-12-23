@@ -1,0 +1,8 @@
+# What a build does not need stays out of the build context: secrets, run logs (they hold decompiled
+# code and indicators from real samples), samples, and the repository's history.
+.env
+.git
+runs
+PLAN.md
+**/*.zip
+**/__pycache__

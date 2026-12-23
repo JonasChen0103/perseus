@@ -20,6 +20,7 @@ MARKERS = [b"/proc/", b"/exe", b"/fd", b"/maps", b"/cmdline", b"/status", b"/dev
 MIN_MARKERS = 4
 TABLE_MARGIN = 2048     # bytes around the known strings that still count as the table
 STRING_AREA = 8192      # bytes: credentials live in the same string area as the table
+MAX_CANDIDATES = 20000  # per memory block. A real image yields tens; one built to yield millions would exhaust memory
 
 _DOMAIN = re.compile(rb"(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}")
 _IPV4 = re.compile(rb"(?:\d{1,3}\.){3}\d{1,3}")
@@ -54,7 +55,7 @@ def _table_entries(start: int, data: bytes, dec: bytes, key: int, refs: list[int
     out = []
     term = bytes([key, 0])
     p = data.find(term, 1)
-    while p >= 0:
+    while p >= 0 and len(out) < MAX_CANDIDATES:
         s = p
         while s > 0 and 32 <= dec[s - 1] < 127:
             s -= 1                      # printable run in front of the terminator
@@ -160,6 +161,10 @@ def demo() -> None:
     assert {"TSource Engine Query", "GET /index", "cnc.example.test"} <= set(texts), texts
 
     assert not extract([(0, bytes(range(256)) * 8)])["found"]
+
+    # an image made of nothing but terminators does not grow the candidate list without limit
+    flood = (enc(b"A") + bytes([key, 0])) * (MAX_CANDIDATES + 50)
+    assert len(_table_entries(0, flood, flood.translate(_xor_table(key)), key, [])) == MAX_CANDIDATES
     print("mirai ok")
 
 

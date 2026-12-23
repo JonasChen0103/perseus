@@ -191,13 +191,13 @@ zh: {
   stage_fetch: "下載樣本", stage_intake: "辨識與脫殼", stage_ghidra: "反編譯", stage_ai: "模型分析",
   hdr_model: "模型", hdr_at: "位於", new: "新分析", latest: "回到最新一步",
   packer_none: "未加殼", packer_upx: "UPX，已解開", upx_fixed_hdr: "UPX，已修復並解開", packer_upx_fixed: "UPX，header 被改過，已修復並解開", packer_other: "{0}，已解開", n_functions: "{0} 個函式", n_bytes: "{0} 位元組", bits: "{0} 位元", big: "大端序", little: "小端序",
-  d_fetch: "來自 MalwareBazaar", d_ghidra: "{0} 個函式，{1} 秒", d_ghidra_cached: "{0} 個函式，沿用先前的分析", d_no_report: "模型沒有在步數上限內交出報告",
+  d_fetch: "來自 MalwareBazaar", d_ghidra: "{0} 個函式，{1} 秒", d_ghidra_cached: "{0} 個函式，沿用先前的分析", d_no_report: "模型沒有在步數上限內交出報告", d_error: "模型階段中途出錯，沒有交出報告",
   p_decrypt: "解開壓縮檔", p_identify: "辨識檔案並檢查有沒有加殼", p_ghidra: "Ghidra 分析並反編譯中，{0} 秒",
   tool_sample_info: "查看樣本資訊", tool_extract_config: "抽取設定表", tool_network_indicators: "找出網路位址", tool_search_code: "搜尋反編譯碼", tool_list_functions: "列出函式", tool_decompile: "反編譯函式",
   tool_strings: "搜尋字串", tool_xrefs: "查交互參照", tool_read_bytes: "讀取位元組", tool_try_decode: "嘗試解碼", tool_check_rule: "測試偵測規則", tool_submit_report: "提交報告",
   dg_running: "執行中", dg_info: "{0} {1} 位元，{2} 個函式", dg_cfg: "金鑰 {0}，{1} 筆設定", dg_cfg_creds: "，{0} 個帳密字串", dg_cfg_plain: "字串沒有加密，沒有表可解", dg_cfg_none: "找不到加密的設定表",
   dg_net: "{0} 個明文位址，{1} 個寫死的 IP", dg_funcs: "列出 {0} 個，共 {1} 個函式", dg_decomp: "函式 {0}，{1} 位元組", dg_part: "，只顯示前段", dg_strings: "{0} 個字串符合", dg_xrefs: "{0} 個函式引用它", dg_search: "{0} 行符合",
-  dg_read: "讀了 {0} 位元組", dg_decode: "可讀比例 {0}%，解出 {1} 個字串", dg_rule_bad: "規則無法編譯", dg_rule_ok: "命中樣本，{0} 個乾淨檔案沒有誤判", dg_rule_hit: "命中樣本", dg_rule_miss: "沒有命中樣本", dg_rule_fp: "，誤判 {0} 個",
+  dg_read: "讀了 {0} 位元組", dg_decode: "可讀比例 {0}%，解出 {1} 個字串", dg_rule_bad: "規則無法編譯", dg_rule_slow: "規則沒有在時限內掃完", dg_rule_ok: "命中樣本，{0} 個乾淨檔案沒有誤判", dg_rule_hit: "命中樣本", dg_rule_miss: "沒有命中樣本", dg_rule_fp: "，誤判 {0} 個",
   dg_verify_ok: "自動驗證第 {0} 次：{1} 項全部通過", dg_verify_bad: "自動驗證第 {0} 次：退回 {1} 項，共 {2} 項", abort: "分析中止：{0}",
   ev_running: "工具執行中。", k_function: "函式", k_size: "大小", k_callers: "被誰呼叫", k_callees: "呼叫了", k_key: "金鑰", k_ratio: "可讀比例", h_decoded: "解出的字串", h_bytes: "解碼後的位元組",
   k_result: "結果", k_reason: "說明", k_seen: "看到的字串", k_algo: "演算法", k_tablefn: "填表的函式", k_credfn: "登記帳密的函式", k_note: "備註", plaintext: "字串沒有加密", notfound: "找不到",
@@ -212,12 +212,12 @@ zh: {
   h_attacks: "攻擊方式", h_diff: "和原版 Mirai 的差異", h_yara: "偵測規則", verified: "已驗證", unverified: "未驗證", rule_untested: "沒有測試", tally: "項檢查通過。每一格是一項。",
   fb_title: "模型沒有交出報告", fb_text: "以下是確定性工具單獨解出的結果，沒有經過模型判讀。", fb_none: "沒有找到設定表",
   ck_c2: "C2", ck_scan_receiver: "回報位址", ck_decoy: "誘餌位址", ck_credential: "帳密字串", ck_string: "字串", ck_function: "函式位址", ck_rule: "偵測規則", ck_report: "報告格式", ck_technique: "ATT&CK 技術", ck_text: "報告文字", export_stix: "匯出 STIX 2.1", attack_note: "編號經過核對，對應關係是模型的判讀", valid_id: "編號有效", unknown_id: "查無此編號",
-  why_address_not_seen: "位址沒有出現在任何工具輸出中", why_port_not_seen: "埠號沒有出現在工具輸出中", why_not_seen: "沒有出現在任何工具輸出中", why_no_function: "樣本裡沒有這個函式", why_no_technique: "MITRE ATT&CK 沒有這個編號", why_nothing_checked: "報告裡沒有任何可以驗證的項目", why_bad_address: "位址要寫成單純的 IP 或網域，埠號另外填", why_bad_shape: "這個欄位的格式不符合要求，內容已略過", why_rule_compile: "規則無法編譯", why_rule_no_match: "規則沒有命中樣本", why_rule_false_positive: "規則誤判了乾淨檔案",
+  why_address_not_seen: "位址沒有出現在任何工具輸出中", why_port_not_seen: "埠號沒有出現在工具輸出中", why_not_seen: "沒有出現在任何工具輸出中", why_no_function: "樣本裡沒有這個函式", why_no_technique: "MITRE ATT&CK 沒有這個編號", why_nothing_checked: "報告裡沒有任何可以驗證的項目", why_bad_address: "位址要寫成單純的 IP 或網域，埠號另外填", why_bad_shape: "這個欄位的格式不符合要求，內容已略過", why_rule_compile: "規則無法編譯", why_rule_slow: "規則沒有在時限內掃完，無法確認不會誤判", why_rule_no_match: "規則沒有命中樣本", why_rule_false_positive: "規則誤判了乾淨檔案",
   sha_ph: "貼上 MalwareBazaar 的 SHA256", sha_ph_nokey: "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY", download: "下載並分析", bad_sha: "SHA256 是 64 個十六進位字元。",
   h_runs: "過去的分析", runs_hint: "點一列重播", speed1: "原速", speed4: "4 倍速", speed16: "16 倍速", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
   h_samples: "隔離區裡的樣本", samples_hint: "點一列開始分析", th_cpu: "處理器", th_packer: "加殼", th_bytes: "位元組分佈", no_sample: "還沒選樣本", th_decomp: "反編譯", done: "已完成", notyet: "尚未反編譯", upx_fixed_short: "UPX，header 被改過", empty_inbox: "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。",
   no_rows: "沒有結果。", note_keychar: "金鑰是字元 {0}，存放時會變成 0。含這個字元的設定如果沒有程式碼參照標出起點，可能被截短", report_lang: "報告語言", h_isolation: "分析容器的隔離檢查", iso_fail: "沒有通過", steps_took: "{0} 步，{1}", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：分析容器忙碌中",
-  iso_no_network: "沒有網路", iso_not_root: "非 root", iso_no_capabilities: "沒有特權能力", iso_no_new_privileges: "不能提權", iso_readonly_root: "根檔案系統唯讀", iso_work_noexec: "工作目錄不能執行檔案", iso_nothing_runnable_at_rest: "硬碟上沒有可執行的樣本",
+  iso_no_network: "沒有網路", iso_not_root: "非 root", iso_no_capabilities: "沒有特權能力", iso_no_new_privileges: "不能提權", iso_readonly_root: "根檔案系統唯讀", iso_work_noexec: "工作目錄不能執行檔案", iso_nothing_runnable_at_rest: "硬碟上沒有可執行的樣本", iso_inbox_no_raw_elf: "隔離區沒有未加密的 ELF 檔（僅提醒）",
   err_backend: "連不上 Perseus 後端：{0}", err_start: "無法開始：{0}", err_replay: "無法重播：{0}",
 },
 en: {
@@ -228,13 +228,13 @@ en: {
   stage_fetch: "Download", stage_intake: "Identify and unpack", stage_ghidra: "Decompile", stage_ai: "Model analysis",
   hdr_model: "model", hdr_at: "at", new: "New analysis", latest: "Jump to latest step",
   packer_none: "not packed", packer_upx: "UPX, unpacked", upx_fixed_hdr: "UPX, repaired", packer_upx_fixed: "UPX with a tampered header, repaired and unpacked", packer_other: "{0}, unpacked", n_functions: "{0} functions", n_bytes: "{0} bytes", bits: "{0}-bit", big: "big-endian", little: "little-endian",
-  d_fetch: "from MalwareBazaar", d_ghidra: "{0} functions in {1} s", d_ghidra_cached: "{0} functions, reused from an earlier analysis", d_no_report: "The model did not hand in a report within the step limit",
+  d_fetch: "from MalwareBazaar", d_ghidra: "{0} functions in {1} s", d_ghidra_cached: "{0} functions, reused from an earlier analysis", d_no_report: "The model did not hand in a report within the step limit", d_error: "The model stage failed before a report was handed in",
   p_decrypt: "Decrypting the archive", p_identify: "Identifying the file and checking for a packer", p_ghidra: "Ghidra is analysing and decompiling, {0} s",
   tool_sample_info: "Sample info", tool_extract_config: "Extract config table", tool_network_indicators: "Find network addresses", tool_search_code: "Search decompiled code", tool_list_functions: "List functions", tool_decompile: "Decompile function",
   tool_strings: "Search strings", tool_xrefs: "Cross-references", tool_read_bytes: "Read bytes", tool_try_decode: "Try decoding", tool_check_rule: "Test detection rule", tool_submit_report: "Submit report",
   dg_running: "running", dg_info: "{0} {1}-bit, {2} functions", dg_cfg: "key {0}, {1} entries", dg_cfg_creds: ", {0} credential strings", dg_cfg_plain: "strings are not encrypted, there is no table to decode", dg_cfg_none: "no encrypted config table found",
   dg_net: "{0} plaintext addresses, {1} hard-coded IPs", dg_funcs: "{0} of {1} functions", dg_decomp: "function {0}, {1} bytes", dg_part: ", first part shown", dg_strings: "{0} strings match", dg_xrefs: "referenced by {0} functions", dg_search: "{0} lines match",
-  dg_read: "read {0} bytes", dg_decode: "{0}% readable, {1} strings decoded", dg_rule_bad: "rule does not compile", dg_rule_ok: "matches the sample, no false positives in {0} clean files", dg_rule_hit: "matches the sample", dg_rule_miss: "does not match the sample", dg_rule_fp: ", {0} false positives",
+  dg_read: "read {0} bytes", dg_decode: "{0}% readable, {1} strings decoded", dg_rule_bad: "rule does not compile", dg_rule_slow: "the rule did not finish scanning within the time limit", dg_rule_ok: "matches the sample, no false positives in {0} clean files", dg_rule_hit: "matches the sample", dg_rule_miss: "does not match the sample", dg_rule_fp: ", {0} false positives",
   dg_verify_ok: "Verification, attempt {0}: all {1} checks passed", dg_verify_bad: "Verification, attempt {0}: {1} of {2} checks rejected", abort: "Analysis stopped: {0}",
   ev_running: "The tool is running.", k_function: "Function", k_size: "Size", k_callers: "Called by", k_callees: "Calls", k_key: "Key", k_ratio: "Readable", h_decoded: "Decoded strings", h_bytes: "Decoded bytes",
   k_result: "Result", k_reason: "Detail", k_seen: "Strings seen", k_algo: "Algorithm", k_tablefn: "Function that fills the table", k_credfn: "Functions that register credentials", k_note: "Note", plaintext: "strings are not encrypted", notfound: "not found",
@@ -249,12 +249,12 @@ en: {
   h_attacks: "Attack methods", h_diff: "Differences from stock Mirai", h_yara: "Detection rule", verified: "verified", unverified: "unverified", rule_untested: "not tested", tally: "checks passed. One cell per check.",
   fb_title: "The model did not hand in a report", fb_text: "What follows is what the deterministic extractor found on its own. No model has interpreted it.", fb_none: "No config table found",
   ck_c2: "C2", ck_scan_receiver: "Report address", ck_decoy: "Decoy address", ck_credential: "Credential", ck_string: "String", ck_function: "Function address", ck_rule: "Detection rule", ck_report: "Report format", ck_technique: "ATT&CK technique", ck_text: "Report text", export_stix: "Export STIX 2.1", attack_note: "IDs are checked; the mapping is the model's reading", valid_id: "valid ID", unknown_id: "unknown ID",
-  why_address_not_seen: "the address is in no tool output", why_port_not_seen: "the port is in no tool output", why_not_seen: "it is in no tool output", why_no_function: "the sample has no such function", why_no_technique: "MITRE ATT&CK has no technique with this ID", why_nothing_checked: "the report holds nothing that can be checked", why_bad_address: "the address must be a bare IP or host name, with the port given separately", why_bad_shape: "this field was not in the expected shape and was left out", why_rule_compile: "the rule does not compile", why_rule_no_match: "the rule does not match the sample", why_rule_false_positive: "the rule matches clean files",
+  why_address_not_seen: "the address is in no tool output", why_port_not_seen: "the port is in no tool output", why_not_seen: "it is in no tool output", why_no_function: "the sample has no such function", why_no_technique: "MITRE ATT&CK has no technique with this ID", why_nothing_checked: "the report holds nothing that can be checked", why_bad_address: "the address must be a bare IP or host name, with the port given separately", why_bad_shape: "this field was not in the expected shape and was left out", why_rule_compile: "the rule does not compile", why_rule_slow: "the rule did not finish scanning in time, so false positives could not be ruled out", why_rule_no_match: "the rule does not match the sample", why_rule_false_positive: "the rule matches clean files",
   sha_ph: "Paste a SHA256 from MalwareBazaar", sha_ph_nokey: "Set ABUSE_CH_AUTH_KEY in .env to download by SHA256", download: "Download and analyse", bad_sha: "A SHA256 is 64 hexadecimal characters.",
   h_runs: "Past analyses", runs_hint: "click a row to replay", speed1: "real time", speed4: "4x", speed16: "16x", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
   h_samples: "Samples in quarantine", samples_hint: "click a row to analyse", th_cpu: "CPU", th_packer: "Packer", th_bytes: "Byte map", no_sample: "No sample selected", th_decomp: "Decompiled", done: "done", notyet: "not decompiled yet", upx_fixed_short: "UPX, tampered header", empty_inbox: "Quarantine is empty. Paste a SHA256 to download a sample, or build the test fixtures as the README describes.",
   no_rows: "No results.", note_keychar: "The key is the character {0}, which is stored as a zero byte. An entry containing it can be cut short where no code reference marks its start", report_lang: "Report language", h_isolation: "Isolation of the analysis container", iso_fail: "failing", steps_took: "{0} steps, {1}", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: the analysis container is busy",
-  iso_no_network: "no network", iso_not_root: "not root", iso_no_capabilities: "no capabilities", iso_no_new_privileges: "cannot gain privileges", iso_readonly_root: "read-only root", iso_work_noexec: "work directory is noexec", iso_nothing_runnable_at_rest: "no runnable sample on disk",
+  iso_no_network: "no network", iso_not_root: "not root", iso_no_capabilities: "no capabilities", iso_no_new_privileges: "cannot gain privileges", iso_readonly_root: "read-only root", iso_work_noexec: "work directory is noexec", iso_nothing_runnable_at_rest: "no runnable sample on disk", iso_inbox_no_raw_elf: "no unencrypted ELF in quarantine (warning only)",
   err_backend: "Cannot reach the Perseus backend: {0}", err_start: "Cannot start: {0}", err_replay: "Cannot replay: {0}",
 } };
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
@@ -412,7 +412,7 @@ function digest(it) {
     case "search_code": return ["", t("dg_search", r.matches.length)];
     case "read_bytes": return ["", t("dg_read", r.length)];
     case "try_decode": return ["", t("dg_decode", Math.round(r.printable_ratio * 100), r.decoded_strings.length)];
-    case "check_rule": return !r.compiles ? ["bad", t("dg_rule_bad")] : r.matches_sample && !r.false_positives.length ? ["good", t("dg_rule_ok", r.clean_files_checked)] : ["bad", t(r.matches_sample ? "dg_rule_hit" : "dg_rule_miss") + t("dg_rule_fp", r.false_positives.length)];
+    case "check_rule": return !r.compiles ? ["bad", t("dg_rule_bad")] : r.timed_out ? ["bad", t("dg_rule_slow")] : r.matches_sample && !r.false_positives.length ? ["good", t("dg_rule_ok", r.clean_files_checked)] : ["bad", t(r.matches_sample ? "dg_rule_hit" : "dg_rule_miss") + t("dg_rule_fp", r.false_positives.length)];
     default: return ["", ""];
   }
 }
@@ -508,7 +508,7 @@ function renderEvidence() {
   } else if (it.name === "xrefs") {
     ev.append(kv([[t("k_addr"), r.addr], [t("k_refby"), list(r.referenced_by_functions) || t("none")], [t("k_callby"), r.called_by ? list(r.called_by) || t("none") : null]]));
   } else if (it.name === "check_rule") {
-    ev.append(kv([[t("k_compile"), r.compiles ? t("ok") : t("fail") + " " + (r.error || "")], [t("k_match"), r.compiles ? t(r.matches_sample ? "yes" : "no") : null], [t("k_clean"), r.clean_files_checked], [t("k_fp"), r.compiles ? (r.false_positives.length ? list(r.false_positives) : "0") : null]]));
+    ev.append(kv([[t("k_compile"), r.compiles ? t("ok") : t("fail") + " " + (r.error || "")], [t("k_result"), r.timed_out ? t("dg_rule_slow") : null], [t("k_match"), r.compiles ? t(r.matches_sample ? "yes" : "no") : null], [t("k_clean"), r.clean_files_checked], [t("k_fp"), r.compiles ? (r.false_positives.length ? list(r.false_positives) : "0") : null]]));
     ev.append(h3(t("h_rule")), codeBlock((it.args || {}).rule || "", Y_TOKEN));
   } else if (it.name === "sample_info") {
     ev.append(kv([["SHA256", r.sha256], [t("k_cpu"), r.machine + " " + t("bits", r.bits) + (lang === "zh" ? "，" : ", ") + t(r.endian === "big" ? "big" : "little")], [t("k_packer"), packer(r.packer)], [t("k_size"), t("n_bytes", r.size)], [t("k_function"), r.functions], [t("k_strings"), r.strings]]));
@@ -528,7 +528,9 @@ function renderReport() {
   }
   if (!S.report) { root.append(el("p", "empty", t("report_empty"))); return; }
   const r = S.report.report, all = S.report.verification.checks || [];
-  const checks = new Map(all.map((c) => [checkKind(c) + "|" + c.value, c])), look = (kind, value) => checks.get(kind + "|" + String(value).slice(0, 200));
+  // Two items can show the same value (and long ones are compared by their first 200 characters): if either failed, both show as failed.
+  const checks = new Map(); for (const c of all) { const k = checkKind(c) + "|" + c.value; if (!checks.has(k) || !c.ok) checks.set(k, c); }
+  const look = (kind, value) => checks.get(kind + "|" + String(value).slice(0, 200));
   const mark = (c) => c && c.ok ? ["yes", t("verified")] : ["no", t("unverified")];
   const finding = (role, value, cls, c, why, unchecked) => {
     const d = el("div", "find " + cls), top = el("div", "top"), val = el("span", "val"), m = unchecked ? ["", ""] : mark(c); val.append(el("span", null, value));

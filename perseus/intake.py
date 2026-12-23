@@ -18,6 +18,7 @@ UPX_MAGIC = b"UPX!"
 PACKHEADER_TAIL = 36       # pack header (32 bytes) + overlay offset (4) end a UPX-packed ELF
 PACKED_ENTROPY = 7.2       # unpacked static ELFs sit around 6.0-6.6, UPX output around 7.9
 MAX_SAMPLE = 50 * 1024 * 1024
+MAX_UNPACKED = 200 * 1024 * 1024    # a packed file can unpack to far more than it weighs
 
 
 class IntakeError(Exception):
@@ -90,15 +91,16 @@ def repair_upx(data: bytes, info: dict) -> bytes | None:
             b[l_info + 4:l_info + 8] = UPX_MAGIC
         changed = True
 
-    tail = bytes(b[-128:]).rfind(UPX_MAGIC)
-    ph = len(b) - 128 + tail if tail >= 0 else len(b) - PACKHEADER_TAIL
+    window = bytes(b[-128:])            # shorter than 128 bytes if the file is
+    tail = window.rfind(UPX_MAGIC)
+    ph = len(b) - len(window) + tail if tail >= 0 else len(b) - PACKHEADER_TAIL
     if tail < 0:
         b[ph:ph + 4] = UPX_MAGIC
         changed = True
 
     e = "<" if info["endian"] == "little" else ">"
     p_filesize, p_blocksize = struct.unpack_from(e + "II", b, l_info + 16)
-    if p_filesize == 0 or p_blocksize == 0:
+    if (p_filesize == 0 or p_blocksize == 0) and ph + 28 <= len(b):     # the pack header must lie inside the file
         hdr_e = ">" if b[ph + 5] >= 128 else "<"  # pack-header formats >= 128 are big-endian
         u_file_size, = struct.unpack_from(hdr_e + "I", b, ph + 24)
         if 0 < u_file_size < 256 * 1024 * 1024:
@@ -138,6 +140,8 @@ def unpack(src: Path, workdir: Path) -> dict:
             packer = "none"
 
     os.chmod(out, 0o400)
+    if out.stat().st_size > MAX_UNPACKED:       # checked before reading: it is on a tmpfs, and reading doubles it
+        raise IntakeError(f"the sample unpacks to more than {MAX_UNPACKED // 2**20} MB")
     unpacked = out.read_bytes()
     return {"path": out, "packer": packer, "entropy": round(ent, 2),
             "size": len(data), "unpacked_size": len(unpacked), "elf": elf_info(unpacked)}

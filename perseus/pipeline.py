@@ -34,7 +34,8 @@ class EventLog:
         with self.lock:
             ev = {"i": self.n, "t": round(time.time() - self.t0, 2), **ev}
             self.n += 1
-            with open(self.path, "a", encoding="utf-8") as f:
+            # errors="replace": a model can emit half of a surrogate pair, which UTF-8 cannot hold
+            with open(self.path, "a", encoding="utf-8", errors="replace") as f:
                 f.write(json.dumps(ev, ensure_ascii=False) + "\n")
         if self.echo:
             self.echo(ev)
@@ -84,10 +85,16 @@ def run(run_id: str, source: str, value: str, lang: str = "zh", echo=None) -> st
             pass
 
         stage("ai", "running")
-        out = agent.run(sha, meta, emit, session=run_id, lang=lang)
+        reason = "no_report"
+        try:
+            out = agent.run(sha, meta, emit, session=run_id, lang=lang)
+        except Exception as e:      # the endpoint failed, or the model sent something nothing here foresaw
+            out, reason = None, "error"
+            text = str(e) if isinstance(e, llm.LLMError) else f"{type(e).__name__}: {e}"
+            emit({"type": "error", "text": text[:500]})
         if out is None:
-            stage("ai", "failed", reason="no_report")
-            # The deterministic extractor still stands on its own.
+            stage("ai", "failed", reason=reason)
+            # The deterministic extractor still stands on its own, however the model stage ended.
             emit({"type": "fallback", "config": client.call("extract_config", {"sha256": sha})})
         else:
             status = "verified" if out["verification"]["ok"] else "unverified"

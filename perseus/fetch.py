@@ -49,10 +49,12 @@ def download(sha256: str) -> str:
         raise FetchError("sample archive is larger than 60 MB")
     if not body.startswith(b"PK"):
         try:
-            status = json.loads(body).get("query_status", "unknown error")
-        except ValueError:
-            status = "unexpected response"
-        raise FetchError(f"MalwareBazaar: {status}")
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            data = None
+        # The reply is not ours to trust: it may be any JSON value, of any size.
+        status = data.get("query_status", "unknown error") if isinstance(data, dict) else "unexpected response"
+        raise FetchError(f"MalwareBazaar: {str(status)[:200]}")
     tmp = INBOX / (name + ".part")
     tmp.write_bytes(body)
     os.chmod(tmp, 0o444)

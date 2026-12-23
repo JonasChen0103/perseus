@@ -1,5 +1,9 @@
 # Worker: the only container that ever touches sample bytes. Run with no network (see docker-compose.yml).
-FROM kalilinux/kali-rolling
+# The base image is pinned by digest, so a rebuild starts from the image that was tested. The apt
+# packages below are not pinned: Kali is a rolling release whose mirrors keep no old versions. To
+# update, replace the digest with the one `docker buildx imagetools inspect kalilinux/kali-rolling`
+# prints, rebuild without cache and run the self-tests again.
+FROM kalilinux/kali-rolling@sha256:cfd1eff8ffa42665ba7f0d3aa34669f9d9e76cecddc8b01ab0c1117c8f6c6a30
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \

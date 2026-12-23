@@ -8,10 +8,11 @@ out of each result: what the tools themselves add (field names, counts, offsets)
 Results carry codes, not prose, so the viewer can show them in any language:
   kind: c2 | scan_receiver | decoy | credential | string | function | technique | rule | text | report
   why : address_not_seen | port_not_seen | not_seen | no_function | no_technique | bad_address |
-        bad_shape | nothing_checked | rule_compile | rule_no_match | rule_false_positive
+        bad_shape | nothing_checked | rule_compile | rule_slow | rule_no_match | rule_false_positive
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from functools import lru_cache
@@ -30,15 +31,22 @@ WHY = {
     "nothing_checked": "the report holds nothing that can be checked: put addresses, strings and techniques "
                        "in their own fields, not in the summary",
     "rule_compile": "the rule does not compile",
+    "rule_slow": "the rule did not finish scanning within the time limit, so it was not shown to be free of false "
+                 "positives; make it cheaper to evaluate",
     "rule_no_match": "the rule does not match the sample",
     "rule_false_positive": "the rule also matches clean files",
 }
 
 ENDPOINTS = (("c2", "c2"), ("scan_receiver", "scan_receiver"), ("decoy", "decoy_addresses"))
 _WORD = "0-9A-Za-z_.-"      # characters that continue a word, a number or a host name
-_IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
-_IPV4_IN_PROSE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
+# [0-9] and not \d, which also matches the digits of other scripts: those are not an address
+_IPV4 = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
+_IPV4_IN_PROSE = re.compile(r"(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!\.?[0-9])")
 _HOST = re.compile(r"(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
+# Decompiled C writes a line break inside a string literal as \n, and that "n" is not the first
+# letter of the word after it. Each of these stands for one character that is no part of a word.
+# \xNN is left as it is: its two digits cannot be told from hex digits of the text that follows.
+_ESCAPE = re.compile(r"""\\[0abtnvfr\\"']""")
 
 
 @lru_cache(maxsize=1)
@@ -49,24 +57,35 @@ def techniques() -> dict[str, str]:
 
 def _seen(value: str, text: str) -> bool:
     """True if value appears in the text as a whole word, not as a piece of a longer word, number or
-    host name: "cnc" is not seen in "cnc.example.test"."""
+    host name: "cnc" is not seen in "cnc.example.test". A full stop with no word after it ends a
+    sentence and the word with it: "10.20.30.40" is seen in "connecting to 10.20.30.40."."""
     if not value:
         return False
     before = f"(?<![{_WORD}])" if re.match(f"[{_WORD}]", value) else ""
-    after = f"(?![{_WORD}])" if re.search(f"[{_WORD}]$", value) else ""
+    after = r"(?![0-9A-Za-z_-]|\.[0-9A-Za-z_-])" if re.search(f"[{_WORD}]$", value) else ""
     return bool(re.search(before + re.escape(value) + after, text))
 
 
 def _port_seen(port: int, evidence: dict) -> bool:
     """A port from the config table is listed there. One read out of code is a number in the
     decompiled C, in decimal or hex, possibly byte-swapped (htons on a little-endian CPU). Numbers
-    anywhere else, such as a string's offset or a length, say nothing about ports."""
+    anywhere else, such as a string's offset or a length, say nothing about ports.
+
+    Compilers often store sin_family (AF_INET, 2) and sin_port with one 32-bit write, which the
+    decompiler shows as a single constant: 0xa5820002 on a little-endian CPU for port 33445,
+    0x20035 on a big-endian one for port 53. A signed variable shows a value with its top bit set
+    as a negative number: -0x1a45 for 0xe5bb."""
     if port in evidence.get("ports", ()):
         return True
     code = "\n".join(evidence.get("code", ()))
     swapped = (port & 0xFF) << 8 | port >> 8
-    forms = {str(port), f"0x{port:x}", f"0x{swapped:x}", str(swapped)}
-    return any(re.search(rf"(?<![0-9A-Za-z_]){re.escape(f)}(?![0-9A-Za-z_])", code, re.I) for f in forms)
+    forms = {str(port), str(swapped)}
+    for value, bits in ((port, 16), (swapped, 16), (swapped << 16 | 2, 32), (2 << 16 | port, 32)):
+        forms.add(f"0x{value:x}")
+        if value >> (bits - 1):
+            forms.add(f"-0x{(1 << bits) - value:x}")
+    # not after a minus sign either: -0x1a45 is not the number 0x1a45
+    return any(re.search(rf"(?<![0-9A-Za-z_-]){re.escape(f)}(?![0-9A-Za-z_])", code, re.I) for f in forms)
 
 
 def clean(report) -> tuple[dict, list[str]]:
@@ -96,9 +115,10 @@ def clean(report) -> tuple[dict, list[str]]:
         for ep in items(key):
             ep = {"address": ep} if isinstance(ep, str) else ep if isinstance(ep, dict) else {}
             addr, port = text(ep.get("address")), ep.get("port")
-            if port is None and (m := re.fullmatch(r"([^:]+):(\d{1,5})", addr)):     # "host:port" in one string
+            if port is None and (m := re.fullmatch(r"([^:]+):([0-9]{1,5})", addr)):     # "host:port" in one string
                 addr, port = m.group(1), m.group(2)
-            if isinstance(port, str) and port.isdigit():
+            # isdigit() alone also accepts characters int() refuses, such as a superscript two
+            if isinstance(port, str) and port.isascii() and port.isdigit() and len(port) <= 5:
                 port = int(port)
             if not addr or not (port is None or type(port) is int and 0 <= port < 65536):
                 bad.append(key)
@@ -106,7 +126,9 @@ def clean(report) -> tuple[dict, list[str]]:
             out[key].append({"address": addr, **({"port": port} if port else {}), "evidence": text(ep.get("evidence"))})
 
     for key in ("credential_strings", "notable_strings", "differences_from_stock_mirai"):
-        out[key] = [v for v in items(key) if isinstance(v, str) and v]
+        # Two characters at least, blanks aside: a lone space or line break is in every tool output,
+        # and an item like that would make an empty report count as checked.
+        out[key] = [v for v in items(key) if isinstance(v, str) and len(v.strip()) >= 2]
         if len(out[key]) != len(items(key)):
             bad.append(key)
 
@@ -131,14 +153,29 @@ def clean(report) -> tuple[dict, list[str]]:
     return out, list(dict.fromkeys(bad))
 
 
+def _address(addr: str) -> bool:
+    """A bare IPv4 address or host name. Four numbers with dots are an address only if each is 0 to 255."""
+    if not _IPV4.fullmatch(addr):
+        return bool(_HOST.fullmatch(addr))
+    try:
+        ipaddress.IPv4Address(addr)
+    except ValueError:
+        return False
+    return True
+
+
 def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
     """Returns {"ok", "checks", "report"}; "report" is the cleaned report the checks refer to."""
     report, misshapen = clean(report)
-    text = "\n".join([*evidence.get("strings", ()), *evidence.get("code", ())])
+    text = "\n".join([*evidence.get("strings", ()), *(_ESCAPE.sub(" ", c) for c in evidence.get("code", ()))])
     checks: list[dict] = []
 
     def add(kind: str, value, ok: bool, why: str = "", **extra) -> None:
         checks.append({"kind": kind, "value": str(value)[:200], "ok": bool(ok), "why": "" if ok else why, **extra})
+
+    def unseen(prose: str) -> list[str]:
+        """The IPv4 addresses written in a piece of free text that no tool showed."""
+        return [ip for ip in dict.fromkeys(_IPV4_IN_PROSE.findall(prose)) if not _seen(ip, text)]
 
     for field in misshapen:
         add("report", field, False, "bad_shape")
@@ -147,7 +184,7 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
         for ep in report[key]:
             addr, port = ep["address"], ep.get("port")
             shown = f"{addr}:{port}" if port else addr
-            if not (_IPV4.fullmatch(addr) or _HOST.fullmatch(addr)):
+            if not _address(addr):
                 add(kind, shown, False, "bad_address")
             elif not _seen(addr, text):
                 add(kind, shown, False, "address_not_seen")
@@ -180,20 +217,25 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
             r = {"compiles": False, "error": str(e)}
         if not r.get("compiles"):
             add("rule", "YARA", False, "rule_compile", detail=str(r.get("error", ""))[:300])
+        elif r.get("timed_out"):        # a scan that did not finish proves nothing about the files it skipped
+            add("rule", "YARA", False, "rule_slow")
         elif not r.get("matches_sample"):
             add("rule", "YARA", False, "rule_no_match")
         elif r.get("false_positives"):
             add("rule", "YARA", False, "rule_false_positive", detail=", ".join(r["false_positives"][:3]))
+        elif unseen(rule):              # its meta values and comments are free text, and the rule is exported whole
+            add("rule", "YARA", False, "address_not_seen", detail=", ".join(unseen(rule)[:3]))
         else:
             add("rule", "YARA", True, clean=r.get("clean_files_checked", 0))
 
-    # An address written into the free text is still a claim about the sample.
+    # An address written into the free text is still a claim about the sample. The name of an attack
+    # method is free text too.
     prose = [report["summary"], report["encryption"], *report["differences_from_stock_mirai"]]
     prose += [x["evidence"] for key in ("c2", "scan_receiver", "decoy_addresses", "attack_methods", "mitre_attack")
               for x in report[key]]
-    for ip in dict.fromkeys(_IPV4_IN_PROSE.findall(" ".join(prose))):
-        if not _seen(ip, text):
-            add("text", ip, False, "address_not_seen")
+    prose += [m["name"] for m in report["attack_methods"]]
+    for ip in unseen(" ".join(prose)):
+        add("text", ip, False, "address_not_seen")
 
     if not checks:      # nothing was checked, so nothing was verified
         add("report", "", False, "nothing_checked")
@@ -236,11 +278,49 @@ def demo() -> None:
     assert why({"credential_strings": ["roo", "root"]}) == ["not_seen", ""]
     for junk in ("a", "1", "cnc", "http://cnc.example.test/"):
         assert why({"c2": [{"address": junk}]}) == ["bad_address"], junk
+    # four numbers with dots are not always an address, even when the sample holds exactly that text
+    odd = {"strings": ["999.999.999.999", "\uff11.\uff12.\uff13.\uff14"], "code": [], "ports": []}
+    for junk in odd["strings"]:
+        assert [c["why"] for c in verify({"c2": [{"address": junk}]}, odd, sha)["checks"]] == ["bad_address"], junk
+
+    # the end of a sentence and an escape in a C string literal are not part of the word next to them
+    edges = {"strings": ["connecting to 10.20.30.40.", "resolve cnc.example.test."],
+             "code": ['  send(fd,"GET / HTTP/1.1\\r\\nHost: \\nevil.example.org\\r\\n",0x20);'], "ports": []}
+    for whole, part in (("10.20.30.40", "10.20.30"), ("cnc.example.test", "cnc.example"),
+                        ("evil.example.org", "example.org")):
+        found = verify({"c2": [{"address": whole}], "notable_strings": [part]}, edges, sha)
+        assert [c["why"] for c in found["checks"]] == ["", "not_seen"], found
+
+    # a socket address written as one 32-bit constant, on either byte order, and a port shown as a negative short
+    stores = {"strings": ["cnc.example.test"], "ports": [],
+              "code": ["  local_60 = 0xa5820002;", "  local_28 = 0x20035;", "  local_1a = -0x1a45;"]}
+    for port, verdict in ((33445, ""), (53, ""), (48101, ""), (2, "port_not_seen"), (6725, "port_not_seen")):
+        found = verify({"c2": [{"address": "cnc.example.test", "port": port}]}, stores, sha)
+        assert [c["why"] for c in found["checks"]] == [verdict], (port, found)
+
+    # an address is checked wherever free text is shown: the name of an attack method, the rule's meta and comments
+    passing = {"compiles": True, "matches_sample": True, "false_positives": [], "clean_files_checked": 3}
+    told = verify({"c2": [{"address": "cnc.example.test"}],
+                   "attack_methods": [{"name": "SYN flood against 203.0.113.7:6667", "evidence": "x"}],
+                   "yara_rule": 'rule r { meta: c2 = "198.51.100.9:23" condition: true } // also 10.20.30.40'},
+                  evidence, sha, call=lambda *a: passing)
+    assert [(c["kind"], c["value"], c.get("detail")) for c in told["checks"] if not c["ok"]] == \
+        [("rule", "YARA", "198.51.100.9"), ("text", "203.0.113.7", None)], told
+
+    # a rule whose scan did not finish is not a rule without false positives
+    slow = verify({"yara_rule": "rule r { condition: true }"}, evidence, sha,
+                  call=lambda *a: {**passing, "timed_out": True})
+    assert [c["why"] for c in slow["checks"]] == ["rule_slow"] and "time limit" in feedback(slow), slow
+
+    # blanks are in every tool output; a report cannot be made checkable with one
+    assert why({"summary": "The C2 is evil.example.org", "credential_strings": ["\n", " ", "x"]}) == ["bad_shape"]
 
     # shapes a model may send instead of the schema's: read where that takes no guessing, else rejected
     assert why({"c2": {"address": "cnc.example.test"}}) == [""]
     assert why({"c2": ["cnc.example.test:23"]}) == [""]
     assert why({"c2": [{"address": "cnc.example.test", "port": "23/tcp"}]}) == ["bad_shape"]
+    for digits in ("\u00b2", "9" * 5000, "\uff12\uff13"):       # isdigit() is true for all three, int() fails on two
+        assert why({"c2": [{"address": "cnc.example.test", "port": digits}]}) == ["bad_shape"], digits
     assert why({"yara_rule": ["rule x { condition: true }"]}) == ["bad_shape"]
     assert why({"attack_methods": ["udp flood"]}) == ["nothing_checked"]
     junk = [None, 0, 1.5, True, "x", [], {}, [None], [1], ["x"], [[]], [{}], [{"address": 5}], {"address": []},

@@ -31,6 +31,8 @@ import ghidra.program.model.symbol.ReferenceManager;
 public class DumpProgram extends GhidraScript {
 
     private static final int MAX_BLOCK = 64 * 1024 * 1024;
+    // Several segments can map the same bytes of a small file, so the blocks are limited in total too.
+    private static final long MAX_IMAGE = 512L * 1024 * 1024;
     private static final int DECOMPILE_TIMEOUT_S = 30;
 
     @Override
@@ -49,7 +51,8 @@ public class DumpProgram extends GhidraScript {
         long off = 0;
         try (OutputStream mem = new BufferedOutputStream(new FileOutputStream(new File(outDir, "mem.bin")))) {
             for (MemoryBlock b : currentProgram.getMemory().getBlocks()) {
-                if (!b.isInitialized() || !b.isLoaded() || b.getSize() > MAX_BLOCK) {
+                if (!b.isInitialized() || !b.isLoaded() || b.getSize() > MAX_BLOCK
+                        || off + b.getSize() > MAX_IMAGE) {
                     continue;
                 }
                 byte[] buf = new byte[(int) b.getSize()];
@@ -137,7 +140,8 @@ public class DumpProgram extends GhidraScript {
             }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("addr", d.getAddress().getOffset());
-            m.put("value", s.length() > 400 ? s.substring(0, 400) : s);
+            // A long string is cut at the end of a word: half a host name would read as a whole one.
+            m.put("value", s.length() > 400 ? s.substring(0, 400).replaceAll("[0-9A-Za-z_.-]+$", "") : s);
             strings.add(m);
         }
         root.put("strings", strings);

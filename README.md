@@ -24,13 +24,14 @@ sample. It reads the decompiled code.
    key, test a detection rule.
 4. Verification. The model hands in a structured report. A value is accepted only if it appears,
    whole and word for word, in what a tool showed of the sample during the same run, and a YARA
-   rule only if it compiles, matches the sample and matches none of about 400 clean binaries. A
-   rejected report goes back to the model with the list of unsupported items.
+   rule only if it compiles, matches the sample and, within a time limit, matches none of about
+   400 clean binaries. A rejected report goes back to the model with the list of unsupported items.
 5. Report. The viewer shows the trace, the evidence behind each step and the report, with every
    item marked verified or unverified.
 
-If the model does not finish, the viewer shows what the deterministic extractor found on its own
-and says that no model interpreted it.
+If the model does not finish, or its stage fails for any other reason (the endpoint goes away, the
+model sends something that cannot be used), the viewer shows what the deterministic extractor
+found on its own and says that no model interpreted it.
 
 ## Design
 
@@ -41,15 +42,27 @@ accepts an indicator only when a tool returned it, so every value in a report is
 the sample.
 
 Only the sample's own content counts, and it is picked out of each result field by field: decoded
-table entries, strings, decompiled code, the readable bytes of a byte read, and what a one-byte key
-decodes. Whatever a tool adds itself does not count: field names, counts, offsets, error messages,
-a rule's verdict, or a decoding with a longer key. Those can be made to repeat what the model sent.
+table entries, strings, decompiled code, the strings a byte read touches, and what the sample's own
+key decodes. Whatever a tool adds itself does not count: field names, counts, offsets, error
+messages, a rule's verdict. Those can be made to repeat what the model sent.
+
+Where a piece of content starts and stops is never the model's choice either. A byte read or a
+decoding returns every string it touches from its first byte to its last, whatever range was asked
+for, and decompiled code comes in whole lines. Read from the middle of `evil.example.org`, the
+tool still shows `evil.example.org`, so `example.org` cannot be cut out of it. A decoding counts
+only with the key the deterministic extractor found for the sample: a key the model picks can turn
+stored bytes into text the sample does not hold, so any other decoding is shown to the model and
+kept out of the evidence.
 
 A value must match as a whole word, so part of a host name does not pass for the host. An address
 must be a bare IPv4 address or host name, and a port must come from the config table or from
-decompiled code. An IPv4 address written into the summary or another free-text field is checked
-like any other. A report with nothing that can be checked is rejected instead of counting as
-verified.
+decompiled code. An IPv4 address written into the summary or another free-text field, which
+includes the name of an attack method and the text of the YARA rule, is checked like any other. A
+report with nothing that can be checked is rejected instead of counting as verified.
+
+The names and keywords the decompiler writes into its C, such as `FUN_00401276`, `local_18` or
+`undefined4`, are part of the decompiled code and pass as strings too. They are no finding about
+the sample.
 
 ### Deterministic extraction first
 
@@ -180,6 +193,9 @@ docker compose exec -T app python3 -m perseus.stix <run id> > report.stix.json
 # Call a worker tool directly
 docker compose exec worker python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
 docker compose exec worker python3 -m perseus.client isolation
+
+# Self-check of the worker's own side: storage format, intake limits, the time limits for rules and Ghidra
+docker compose exec worker python3 -m perseus.worker demo
 ```
 
 In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first so that paths beginning with `/` are
@@ -216,9 +232,9 @@ All of them are read-only.
 | `list_functions` | Functions ranked by size, callers, XOR loops, or repeated calls to one helper |
 | `decompile` | Decompiled C of one function |
 | `strings`, `xrefs` | Strings and cross-references |
-| `read_bytes` | Hexdump at an address |
-| `try_decode` | XOR-decoding of a byte range with a key of 1 to 4 bytes that the model proposes |
-| `check_rule` | Result of compiling a YARA rule and matching it against the sample and clean binaries |
+| `read_bytes` | Hexdump at an address, and the strings those bytes are part of |
+| `try_decode` | XOR-decoding of a byte range with a key of 1 to 4 bytes that the model proposes. Evidence only with the key `extract_config` found |
+| `check_rule` | Result of compiling a YARA rule and matching it against the sample and clean binaries, within a time limit |
 | `submit_report` | Verification result for the structured report |
 
 ## Security model
@@ -231,17 +247,30 @@ The worker container runs with:
 - a non-root user, all capabilities dropped, `no-new-privileges`
 - a read-only root filesystem and no host mounts
 - a `noexec` work directory, the only place a sample exists in the clear, and only while it is
-  being unpacked or imported into Ghidra
-- samples kept XOR-masked at rest, so no runnable malware sits on disk
+  being unpacked or imported into Ghidra. Ghidra's temporary files are kept there as well and
+  removed with it, also when Ghidra is stopped at its time limit
+- samples and their memory images kept XOR-masked at rest, each file behind a fixed header, so
+  that no file on disk starts as an executable, whatever a sample contains
 
 The worker verifies these conditions from the inside and refuses to ingest or analyse a sample if
 any of them fails. The viewer shows the result on its start page, and
 `python3 -m perseus.client isolation` prints it.
 
+Put your own samples into the inbox as a zip protected with the password `infected`, the form in
+which MalwareBazaar delivers them. The worker also accepts a raw ELF file, because the test
+fixtures arrive that way, but a raw sample in the inbox is a runnable file on a volume that the
+networked app container mounts too, and the masking above does not cover it. The isolation checks
+report such a file, unless its name starts with `fixture-`. That check is a warning: it does not
+stop work.
+
 On the networked side, the downloader stores the encrypted archive exactly as received and never
 opens it. The model has read-only tools and its output is never executed. The viewer listens on
-`127.0.0.1` only, rejects requests with a foreign `Host` header, and renders everything derived
-from a sample as text.
+`127.0.0.1` only, rejects requests with a foreign `Host` header and API requests that a browser
+marks as coming from another site, and renders everything derived from a sample as text.
+
+The images are built from base images pinned by digest. The Python packages are pinned to exact
+versions, without hashes, and the two font packages to exact versions with install scripts
+switched off.
 
 What this does not cover:
 
@@ -251,6 +280,8 @@ What this does not cover:
 - Dynamic analysis. Do not adapt this setup to execute samples.
 - Confidentiality towards the model provider. Decompiled code and strings are sent to the endpoint
   you configure. Use a self-hosted model for samples that must not leave your network.
+- A reproducible worker image. The packages it installs with apt (Ghidra, UPX, 7-Zip, YARA) are
+  not pinned: they are whatever Kali's rolling repository holds on the day that layer is built.
 
 ## Status and limitations
 
@@ -268,14 +299,18 @@ Known limits:
 
 - Only single-byte XOR tables are decoded automatically. Variants using multi-byte keys, RC4 or
   ChaCha20 are reported with the observed algorithm and left undecoded. Strings the model decodes
-  itself with a multi-byte key are not accepted in a report.
-- Only ELF samples and only UPX are handled.
+  itself, with any key other than the one the extractor found, are not accepted in a report.
+- Only ELF samples and only UPX are handled. A sample larger than 50 MB, or one that unpacks to
+  more than 200 MB, is refused.
+- A YARA rule has two minutes in all to scan the sample and the clean binaries. One that does not
+  finish is rejected, since it was not shown to be free of false positives.
 - Verification proves that a value is present in the binary. It does not prove the role the model
   assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role
   assignments as the model's reading of the code and check the cited function.
 - An ATT&CK ID is checked to exist. That the technique describes the sample is not checked.
-- In free text only IPv4 addresses are checked. A host name the model writes into the summary is
-  not.
+- In free text only IPv4 addresses are checked, and only in their plain form: one written as
+  `203.0.113[.]7` or with spaces in it is not recognised. A host name the model writes into the
+  summary is not checked either.
 - The STIX export carries the SHA-256 only, and no MD5 or SHA-1.
 - Results depend on the model. The playbook budgets about 12 tool calls per run.
 

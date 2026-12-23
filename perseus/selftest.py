@@ -5,14 +5,24 @@ extract the config, read the stored bytes, test a rule, then try to get an addre
 the sample past verification by making tools repeat it back. The report that cites it must be
 rejected, and the corrected one accepted.
 
+After that it tries the other ways around verification that were once open: cutting a piece out of a
+longer value with a read window, decoding with a key of its own choosing, and report items that
+share a check. It ends with the model stage failing in several ways, and the viewer's backend and the
+downloader given requests and replies they must refuse.
+
   python3 -m perseus.selftest [inbox file]        default: fixture-x64
 """
 from __future__ import annotations
 
+import io
 import json
+import re
+import shutil
 import sys
+import tempfile
+from pathlib import Path
 
-from . import llm, pipeline, stix, tools, verify
+from . import fetch, llm, pipeline, stix, tools, verify, web
 
 FAKE = "evil-c2.attacker.example"      # in no sample; every tool is asked to say it anyway
 FAKE_PORT = 31337                      # likewise for numbers: no fixture uses this port
@@ -73,6 +83,160 @@ def report_c2(events: list[dict]) -> str:
     return next(e for e in events if e["type"] == "report")["report"]["c2"][0]["address"]
 
 
+def cut_values(sha: str, table: dict, c2: str) -> None:
+    """Where a read starts and stops is the model's choice, and so is a decoding key. Neither may
+    turn a piece of a value, or text the sample does not hold, into evidence."""
+    def shown(tool: str, **args) -> dict:
+        return {"strings": [], "code": [], "ports": [], **(tools.dispatch(tool, args, sha)[2] or {})}
+
+    def verdicts(report: dict, seen: dict) -> list[str]:
+        return [c["why"] for c in verify.verify(report, seen, sha)["checks"]]
+
+    # try_decode from the middle of the C2: its parent domain is in the sample only as part of it
+    entry = next(e for e in table["entries"] if e["text"] == c2)
+    parent = c2.split(".", 1)[1]
+    middle = hex(int(entry["addr"], 16) + c2.index(parent))
+    seen = shown("try_decode", addr=middle, length=len(parent), key=table["key"])
+    assert verdicts({"c2": [{"address": parent}, {"address": c2}]}, seen) == ["address_not_seen", ""], seen
+
+    # read_bytes from the middle of a plaintext word
+    for s in json.loads(tools.dispatch("strings", {"limit": 200}, sha)[1])["strings"]:
+        m = re.search(r"(?<![0-9A-Za-z_.-])[A-Za-z]{6,}(?![0-9A-Za-z_.-])", s["value"])
+        if m and s["value"].isascii():
+            word, inner = m.group(), m.group()[1:-1]
+            seen = shown("read_bytes", addr=hex(int(s["addr"], 16) + m.start() + 1), length=len(inner))
+            assert verdicts({"notable_strings": [inner, word]}, seen) == ["not_seen", ""], (word, seen)
+            break
+    else:
+        raise AssertionError("no plaintext word to test read_bytes with")
+
+    # decompile from an offset inside an identifier: the digits that end it are not a port
+    fn = table["table_init_function"]
+    code = shown("decompile", addr=fn)["code"][0]
+    m = next(m for m in re.finditer(r"[A-Za-z_][0-9A-Za-z_]*?([1-9][0-9]{2,3})\b", code)
+             if not verify._port_seen(int(m.group(1)), {"code": [code]}))
+    seen = shown("decompile", addr=fn, offset=m.start(1))
+    assert seen["code"] and seen["code"][0].strip(), "a listing from an offset is still evidence"
+    assert not verify._port_seen(int(m.group(1)), seen), (m.group(), seen["code"][0][:80])
+
+    # a wrong one-byte key reads a stored credential as a different one: shown to the model, not evidence
+    cred = table["credential_strings"][0]
+    forged = "".join(chr(ord(ch) ^ 1) for ch in cred["text"])
+    args = {"addr": cred["addr"], "length": len(cred["text"]), "key": f"{int(table['key'], 16) ^ 1:02x}"}
+    assert json.dumps(forged) in tools.dispatch("try_decode", args, sha)[1], "the wrong key decodes to the forged text"
+    assert verdicts({"credential_strings": [forged]}, shown("try_decode", **args)) == ["not_seen"]
+
+
+def export_collisions(sample: dict, table: dict) -> None:
+    """Report items that show the same value share one check, and the same address can turn up twice."""
+    sha = sample["sha256"]
+    first, second = [e for e in table["entries"] if e["kind"] == "domain"][:2]
+    host, port, other = first["text"], first["port"], second["port"]
+    seen = {"strings": [], "code": [], "ports": [], **tools.dispatch("extract_config", {}, sha)[2]}
+
+    def export(report: dict) -> list[dict]:
+        result = verify.verify(report, seen, sha)
+        events = [sample, {"type": "report", "report": result["report"], "verification": result}]
+        objects = stix.bundle(events, "selftest")["objects"]
+        ids = [o["id"] for o in objects]
+        assert len(ids) == len(set(ids)), "two objects share an id"
+        return objects
+
+    # the first is refused (host and port in one string), the second passes, and both show as host:port
+    objects = export({"c2": [{"address": f"{host}:{port}", "port": 0}, {"address": host, "port": port}]})
+    assert not [o for o in objects if o["type"] in ("domain-name", "indicator")], "a refused address was exported"
+    export({"c2": [{"address": host, "port": port}], "scan_receiver": [{"address": host, "port": port}]})
+    again = {"address": host, "port": port}
+    objects = export({"c2": [again, {"address": host, "port": other}, again]})
+    assert len({o["name"] for o in objects if o["type"] == "indicator"}) == 2, objects
+
+
+def model_failures(name: str) -> None:
+    """However the model stage ends, the run ends with what the deterministic extractor found."""
+    stats = {"seconds": 0.0, "ttft": 0.0, "out_tokens": 0, "tok_s": 0.0, "in_tokens": None}
+
+    def down(messages, tools, on_text=None, session=""):
+        raise llm.LLMError("no model involved: the endpoint went away")
+
+    def broken(messages, tools, on_text=None, session=""):
+        raise RuntimeError("no model involved: something nothing foresaw")
+
+    def garbled(messages, tools, on_text=None, session=""):
+        turn = sum(m["role"] == "tool" for m in messages)
+        if turn == 0:       # half of a surrogate pair: UTF-8 cannot hold it, and it goes into the event log
+            return _call("strings", why="x", contains="\ud800"), "", stats
+        if turn == 1:       # JSON nested deeper than the parser goes
+            msg = _call("strings")
+            msg["tool_calls"][0]["function"]["arguments"] = "[" * 100000
+            return msg, "", stats
+        return {"role": "assistant", "content": "done"}, "", stats
+
+    runs, pipeline.RUNS = pipeline.RUNS, Path(tempfile.mkdtemp())      # these runs are not worth keeping
+    try:
+        for chat, reason in ((down, "error"), (broken, "error"), (garbled, "no_report")):
+            llm.chat = chat
+            events: list[dict] = []
+            run_id = f"{pipeline.new_run_id()}-{chat.__name__}"
+            status = pipeline.run(run_id, "inbox", name, echo=events.append)
+            ended = [e.get("reason") for e in events if e["type"] == "stage" and e["status"] == "failed"]
+            errors = [e["text"] for e in events if e["type"] == "error"]
+            assert status == "failed" and ended == [reason], (chat.__name__, status, ended)
+            assert [e["config"]["found"] for e in events if e["type"] == "fallback"] == [True], (chat.__name__, errors)
+            assert len(errors) == (reason == "error") and not any("internal error" in e for e in errors), errors
+            logged = (pipeline.RUNS / run_id / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            assert [json.loads(line)["type"] for line in logged] == [e["type"] for e in events]
+    finally:
+        shutil.rmtree(pipeline.RUNS)
+        pipeline.RUNS = runs
+
+
+class _Wire:
+    """One HTTP request for web.Handler, with no socket and no server."""
+
+    def __init__(self, raw: bytes):
+        self.incoming, self.sent = io.BytesIO(raw), io.BytesIO()
+
+    def makefile(self, mode: str, *args, **kwargs):
+        return self.incoming if "r" in mode else self.sent
+
+    def sendall(self, data: bytes) -> None:
+        self.sent.write(data)
+
+
+def outside_requests() -> None:
+    """What reaches the networked side from outside: requests to the viewer's backend, MalwareBazaar's replies."""
+    def get(path: str, host: str = "127.0.0.1:8765", site: str = "") -> tuple[int, str]:
+        headers = {"Host": host, **({"Sec-Fetch-Site": site} if site else {})}
+        lines = [f"GET {path} HTTP/1.1", *(f"{k}: {v}" for k, v in headers.items()), "", ""]
+        wire = _Wire("\r\n".join(lines).encode())
+        web.Handler(wire, ("127.0.0.1", 0), None)
+        head = wire.sent.getvalue().split(b"\r\n\r\n")[0].decode()
+        return int(head.split()[1]), head
+
+    api = "/api/events?run=none"
+    assert [get(api)[0], get(api, site="same-origin")[0], get(api, site="none")[0]] == [200, 200, 200]
+    assert [get(api, site="cross-site")[0], get(api, site="same-site")[0]] == [403, 403], "another site called the API"
+    assert get("/", site="cross-site")[0] == 200, "a link from another site still opens the viewer"
+    assert get(api, host="localhost:8765")[0] == 200
+    for host in ("evil.example", "127.0.0.1.evil.example", "127.0.0.1:8765@evil.example", "localhost:8765x", ""):
+        assert get(api, host=host)[0] == 403, host
+    head = get("/")[1]
+    assert "Python" not in head and "base-uri 'none'" in head and "form-action 'none'" in head, head
+
+    post = fetch._post
+    try:
+        long = json.dumps({"query_status": "x" * 100000}).encode()
+        for body in (b"[1]", b'"x"', b"null", b"\xff", b"[" * 100000, long):
+            fetch._post = lambda fields, body=body: body
+            try:
+                fetch.download("0" * 64)
+                raise AssertionError("a reply that is not a zip was stored")
+            except fetch.FetchError as e:
+                assert len(str(e)) < 300, len(str(e))
+    finally:
+        fetch._post = post
+
+
 def main(name: str) -> None:
     llm.chat = scripted_chat
     llm.config = lambda: {"model": "scripted-selftest", "host": "no model involved", "base_url": "", "api_key": ""}
@@ -103,13 +267,15 @@ def main(name: str) -> None:
             continue
         texts = {k: FAKE for k, v in props.items() if v.get("type") == "string" and k != "why"}
         numbers = {k: FAKE_PORT for k, v in props.items() if v.get("type") == "integer"}
-        for args in (texts, numbers, {**texts, **numbers}, {**numbers, "addr": addr, "contains": "e", "key": "22"}):
+        real = {**numbers, "addr": addr, "contains": "e", "key": table["key"]}
+        for args in (texts, numbers, {**texts, **numbers}, real):
             for kind, values in (tools.dispatch(fn["name"], {k: v for k, v in args.items() if k in props}, sha)[2] or {}).items():
                 seen[kind].extend(values)
     probe = verify.verify({"c2": [{"address": FAKE}, {"address": c2, "port": FAKE_PORT}]}, seen, sha)
     assert [c["why"] for c in probe["checks"]] == ["address_not_seen", "port_not_seen"], probe["checks"]
-    assert tools.dispatch("try_decode", {"addr": addr, "key": "22"}, sha)[2], "a one-byte decoding is evidence"
+    assert tools.dispatch("try_decode", {"addr": addr, "key": table["key"]}, sha)[2], "the sample's own key is evidence"
     assert not tools.dispatch("try_decode", {"addr": addr, "key": "deadbeef"}, sha)[2], "a longer key is not"
+    cut_values(sha, table, c2)
     # The tools' own words (field names, the algorithm's name) are not the sample's.
     own = {"strings": [], "code": [], "ports": [], **tools.dispatch("extract_config", {}, sha)[2],
            **{"code": tools.dispatch("decompile", {"addr": table["table_init_function"]}, sha)[2]["code"]}}
@@ -122,6 +288,10 @@ def main(name: str) -> None:
     assert {"file", "malware", "indicator", "domain-name", "attack-pattern", "note", "report", "relationship"} <= kinds, kinds
     assert sum(o.get("pattern_type") == "yara" for o in doc["objects"]) == 1
     assert not any(x in text for x in (FAKE, "invented.example.net", "T9999")), "a refused item reached the export"
+    export_collisions(next(e for e in events if e["type"] == "sample"), table)
+
+    model_failures(name)
+    outside_requests()
     print(f"selftest ok: {name}: invented C2 rejected, corrected report accepted, {passed} checks passed")
 
 

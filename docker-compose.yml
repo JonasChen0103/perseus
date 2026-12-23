@@ -5,6 +5,9 @@ services:
   worker:
     build: { context: ., dockerfile: docker/worker.Dockerfile }
     network_mode: none
+    # An init process as PID 1 reaps what a killed Ghidra leaves behind: the worker kills the whole
+    # process group at its time limit, and the orphans would otherwise stay as zombies.
+    init: true
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -29,6 +32,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 2g
     tmpfs: [/tmp]
     volumes:
       - inbox:/inbox

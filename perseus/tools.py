@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 from . import client
 
@@ -73,15 +72,17 @@ def schema(lang: str = "zh") -> list[dict]:
            {"contains": {"type": "string", "description": "case-insensitive substring filter"},
             "limit": {"type": "integer"}, "offset": {"type": "integer"}}),
         fn("xrefs", "Functions that reference a data address, or that call a function.", {"addr": _ADDR}, ("addr",)),
-        fn("read_bytes", "Hexdump of up to 256 bytes stored at an address.",
+        fn("read_bytes", "Hexdump of up to 256 bytes stored at an address, and the readable strings those bytes "
+           "are part of, each one whole.",
            {"addr": _ADDR, "length": {"type": "integer"}}, ("addr",)),
         fn("try_decode",
            "XOR-decodes bytes at an address with a key you propose (hex, 1 to 4 bytes) and shows the result. "
-           "Use it to test a hypothesis about the key. Only a decoding with a one-byte key counts as "
-           "evidence for the report.",
+           "Use it to test a hypothesis about the key. Only a decoding with the key that extract_config "
+           "found (key_confirmed in the result) counts as evidence for the report.",
            {"addr": _ADDR, "length": {"type": "integer"}, "key": {"type": "string", "description": "hex, e.g. 22"}},
            ("addr", "key")),
-        fn("check_rule", "Compiles a YARA rule and runs it against the sample and about 400 clean system binaries.",
+        fn("check_rule", "Compiles a YARA rule and runs it against the sample and about 400 clean system binaries. "
+           "A rule that does not finish within the time limit is rejected.",
            {"rule": {"type": "string"}}, ("rule",)),
         fn("submit_report", "Hands in the final report. It is checked automatically; fix it if rejected.",
            report, ("family", "confidence", "summary")),
@@ -91,18 +92,16 @@ def schema(lang: str = "zh") -> list[dict]:
 NAMES = {t["function"]["name"] for t in schema()}
 
 
-def _printable(hexdump: list[str]) -> list[str]:
-    """The readable strings in a hexdump: each run of printable bytes, as it sits in the sample."""
-    data = b"".join(bytes.fromhex(line.split("  ")[1].replace(" ", "")) for line in hexdump)
-    return [m.decode() for m in re.findall(rb"[\x20-\x7e]{2,}", data)]
-
-
 def content(name: str, r: dict) -> dict | None:
     """What in a tool's result is content of the sample, as {"strings", "code", "ports"}.
 
     A report may cite only this. Everything else in a result is the tool talking: field names,
     counts, offsets, lengths, arguments repeated back. None means the result holds no content, which
-    is the case for tools that answer about structure (sizes, who calls what, a rule's verdict)."""
+    is the case for tools that answer about structure (sizes, who calls what, a rule's verdict).
+
+    The content must also be whole: where one piece of it starts and stops is never for the model
+    to choose. The worker sees to that. It returns strings from their first byte to their last and
+    code in whole lines, whatever window was asked for, and marks a result it could not keep whole."""
     def col(rows, key: str) -> list[str]:
         return [str(x[key]) for x in rows or [] if x.get(key) not in (None, "")]
 
@@ -116,13 +115,14 @@ def content(name: str, r: dict) -> dict | None:
         return {"strings": col(r.get("plaintext_strings"), "value") + col(consts, "ip"), "code": col(consts, "line")}
     if name == "search_code":
         return {"code": col(r.get("matches"), "line")}
-    if name == "decompile":
+    if name == "decompile" and not r.get("not_evidence"):
         return {"code": [str(r.get("code", ""))]}
-    if name == "read_bytes":
-        return {"strings": _printable(r.get("hexdump") or [])}
-    # A decoding counts only with a one-byte key: a longer key can turn stored bytes into any text.
-    if name == "try_decode" and len(str(r.get("key", ""))) == 2:
-        return {"strings": [str(x) for x in r.get("decoded_strings") or []] + _printable(r.get("hexdump") or [])}
+    if name == "read_bytes":        # the strings, not the hexdump: a dump stops where the model told it to
+        return {"strings": [str(x) for x in r.get("strings") or []]}
+    # A decoding counts only with the key the extractor found for this sample. Any other key is the
+    # model's choice, and a chosen key can turn stored bytes into text the sample does not hold.
+    if name == "try_decode" and r.get("key_confirmed"):
+        return {"strings": [str(x) for x in r.get("decoded_strings") or []]}
     return None
 
 

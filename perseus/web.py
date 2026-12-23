@@ -24,7 +24,7 @@ VIEWER = Path(__file__).with_name("viewer.html")
 FONTS = Path("/app/fonts")          # built into the image, see docker/fonts.sh
 FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
 INBOX = Path("/inbox")
-ALLOWED_HOSTS = {"localhost", "127.0.0.1"}   # Host header check; blocks DNS rebinding
+_LOCAL_HOST = re.compile(r"(localhost|127\.0\.0\.1)(:[0-9]{1,5})?")    # Host header check; blocks DNS rebinding
 _RUN_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
 _HASH_NAME = re.compile(r"[0-9a-f]{64}\.zip")
 
@@ -127,6 +127,7 @@ def _start(source: str, value: str, lang: str) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "perseus"
+    sys_version = ""            # the Server header need not name the Python version
 
     def log_message(self, *args) -> None:
         pass
@@ -141,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; "
-                         "img-src 'self' data:; frame-ancestors 'none'")
+                         "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -149,9 +150,18 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
     def _host_ok(self) -> bool:
-        if (self.headers.get("Host") or "").rsplit(":", 1)[0] in ALLOWED_HOSTS:
+        if _LOCAL_HOST.fullmatch(self.headers.get("Host") or ""):
             return True
         self._json({"error": "bad host"}, 403)
+        return False
+
+    def _same_site(self) -> bool:
+        """A page on another site cannot read the API's answers, but its requests would still make
+        the app read run logs and call the worker. Browsers say where a request comes from; a
+        client that sends no such header (curl, a script) is not a page."""
+        if self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none"):
+            return True
+        self._json({"error": "cross-site request"}, 403)
         return False
 
     def do_GET(self) -> None:
@@ -166,6 +176,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, target.read_bytes(), FONT_TYPES[target.suffix], "public, max-age=604800")
             else:
                 self._json({"error": "not found"}, 404)
+        elif url.path.startswith("/api/") and not self._same_site():
+            return
         elif url.path == "/api/state":
             self._json(_state())
         elif url.path == "/api/events":

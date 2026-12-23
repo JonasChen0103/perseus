@@ -49,7 +49,8 @@ than two or three calls. Report what you could not establish instead.
 7. Detection rule: write a YARA rule from bytes that really are in the file. The table is stored
    encrypted, so use `read_bytes` at an entry's `addr` and put those stored bytes in a hex string.
    Add the ELF magic check `uint32(0) == 0x464c457f`. Run `check_rule` and fix the rule until it
-   compiles, matches the sample and has no false positives.
+   compiles, matches the sample and has no false positives. Keep the condition cheap: a rule that
+   does not finish scanning within the time limit is rejected.
 8. `submit_report`.
 
 ## When `extract_config` finds nothing
@@ -60,8 +61,9 @@ than two or three calls. Report what you could not establish instead.
 - Otherwise the variant changed the cipher. Find the decoding routine yourself:
   `list_functions sort: xor`, `decompile` candidates, look for the key constant and the data it is
   applied to, then test your hypothesis with `try_decode`. A correct key gives readable strings.
-  Only strings decoded with a one-byte key can go in the report; with a longer key, describe the
-  cipher and leave the strings out.
+  Strings decoded this way cannot go in the report: a decoding counts as evidence only with the
+  key that `extract_config` found (`key_confirmed` in the result). Describe the cipher and the key
+  in `encryption` and leave the strings out.
 - If you see the constant `expand 32-byte k` it is ChaCha20; a 256-step swap loop is RC4. These
   cannot be decoded with the tools here. Report the algorithm you observed and state that the
   config could not be decrypted statically. Do not guess a C2.

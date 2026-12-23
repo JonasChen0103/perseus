@@ -9,6 +9,7 @@ Every tool is read-only with respect to the sample: nothing here executes it.
 from __future__ import annotations
 
 import bisect
+import functools
 import glob
 import hashlib
 import ipaddress
@@ -19,17 +20,25 @@ import shutil
 import signal
 import socketserver
 import subprocess
+import sys
 import time
 from collections import Counter
 from pathlib import Path
 
 from . import intake, mirai
 
+try:
+    import yara
+except ImportError:      # only the worker image has it
+    yara = None
+
 SOCK = "/ipc/worker.sock"
 INBOX, CACHE, WORK = Path("/inbox"), Path("/cache"), Path("/work")
 GHIDRA = "/usr/share/ghidra/support/analyzeHeadless"
 GHIDRA_TIMEOUT_S = 1500
+RULE_BUDGET_S = 120  # one check_rule call, sample and clean files together; an ordinary rule needs a second or two
 MAX_CODE = 6000      # characters of decompiled C per call; small on purpose, the model's context is limited
+STRING_REACH = 1024  # bytes past a read window that a string is followed to find where it really starts and ends
 _SHA = re.compile(r"[0-9a-f]{64}")
 _CALL = re.compile(r"\b(FUN_[0-9a-fA-F]+)\s*\(")
 _IPV4_TEXT = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
@@ -40,6 +49,7 @@ _RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "208.67.222
 # Compiler magic numbers (division by constants, PRNG multipliers) that happen to look like addresses.
 _NOT_ADDRESSES = {0x66666667, 0x67666666, 0xCCCCCCCD, 0xCDCCCCCC, 0xAAAAAAAB, 0xABAAAAAA, 0x55555556,
                   0x92492493, 0x51EB851F, 0x10624DD3, 0x38E38E39, 0x41C64E6D, 0x6D4EC641}
+_TAIL_WORD = re.compile(r"[0-9A-Za-z_.-]+$")     # the same characters verify.py takes as continuing a word
 
 
 class ToolError(Exception):
@@ -49,13 +59,31 @@ class ToolError(Exception):
 # Samples are kept XOR-masked in /cache, so no runnable malware sits on disk. The clear copy exists
 # only in /work, which is mounted noexec, for as long as Ghidra needs it.
 _MASK = bytes(i ^ 0x5A for i in range(256))
+# Every masked file starts with this header, so its first bytes are never the sample's to choose.
+# Without it, a memory image that begins with the masked form of an ELF file would be stored as that
+# ELF file, byte for byte.
+_SEALED = b"PERSEUS-MASKED\n"
 
 
-def _mask(data: bytes) -> bytes:
-    return data.translate(_MASK)     # XOR is its own inverse: the same call masks and unmasks
+def _seal(data: bytes) -> bytes:
+    return _SEALED + data.translate(_MASK)
+
+
+def _unseal(stored: bytes) -> bytes:
+    """Entries written before the header existed are the masked bytes alone; they still load."""
+    return (stored[len(_SEALED):] if stored.startswith(_SEALED) else stored).translate(_MASK)
+
+
+def _clip(text: str, n: int) -> str:
+    """text cut to n characters. The cut moves back to the end of a word, because a word cut in two
+    reads as a different, complete value: half a host name, a shorter number."""
+    return text if len(text) <= n else _TAIL_WORD.sub("", text[:n])
 
 
 _iso_cache: tuple[float, list[dict]] = (0.0, [])
+# Reported like the others but not enforced: the benign test fixtures arrive in the inbox as raw ELF
+# files, and a file the analyst put there is the analyst's to remove.
+_WARNINGS = {"inbox_no_raw_elf"}
 
 
 def isolation() -> list[dict]:
@@ -76,13 +104,17 @@ def isolation() -> list[dict]:
         except OSError:
             return False
 
-    def elf_at_rest() -> bool:
-        for p in CACHE.glob("*/*"):
+    def elf_among(paths) -> bool:
+        for p in paths:
             if p.is_file() and not p.is_symlink():
                 with open(p, "rb") as f:
                     if f.read(4) == b"\x7fELF":
                         return True
         return False
+
+    # A sample belongs in the inbox as the password-protected zip it was shared in. A raw ELF there
+    # is a runnable file on a volume that the networked container mounts too.
+    raw_in_inbox = INBOX.is_dir() and elf_among(p for p in INBOX.iterdir() if not p.name.startswith("fixture-"))
 
     checks = [
         ("no_network", sorted(os.listdir("/sys/class/net")) == ["lo"]),
@@ -91,14 +123,15 @@ def isolation() -> list[dict]:
         ("no_new_privileges", re.search(r"NoNewPrivs:\s*1", status) is not None),
         ("readonly_root", not root_writable()),
         ("work_noexec", "noexec" in mounts.get("/work", [])),
-        ("nothing_runnable_at_rest", not elf_at_rest()),
+        ("nothing_runnable_at_rest", not elf_among(CACHE.glob("*/*"))),
+        ("inbox_no_raw_elf", not raw_in_inbox),
     ]
     _iso_cache = (time.time(), [{"check": name, "ok": bool(ok)} for name, ok in checks])
     return _iso_cache[1]
 
 
 def _require_isolation() -> None:
-    failed = [c["check"] for c in isolation() if not c["ok"]]
+    failed = [c["check"] for c in isolation() if not c["ok"] and c["check"] not in _WARNINGS]
     if failed:
         raise ToolError("refusing to handle samples, isolation check failed: " + ", ".join(failed))
 
@@ -132,10 +165,13 @@ class Dump:
         self.arch = j["arch"]
         self.big_endian = bool(j.get("big_endian"))
         self.blocks = j["blocks"]
-        self.mem = _mask((d / "mem.dat").read_bytes())
+        self.mem = _unseal((d / "mem.dat").read_bytes())
         self.funcs = {f["addr"]: f for f in j["functions"]}
         self.starts = sorted(self.funcs)
         self.strings = j["strings"]
+        for s in self.strings:      # dumps made before the export script stopped cutting long strings inside a word
+            if len(s["value"]) >= 400:
+                s["value"] = _TAIL_WORD.sub("", s["value"])
         self.data_refs = {int(k): v for k, v in j["data_refs"].items()}
         for f in self.funcs.values():
             c = f.get("c") or ""
@@ -163,6 +199,56 @@ class Dump:
             if addr < f["addr"] + max(f["size"], 1):
                 return f
         raise ToolError(f"no function at {_hex(addr)}; use list_functions to find one")
+
+    @functools.cached_property
+    def config(self) -> dict:
+        """What the deterministic extractor finds in this sample. Worked out once: the search tries
+        256 keys over the whole image, and try_decode needs the key on every call."""
+        res = mirai.extract(self.block_bytes(), sorted(self.data_refs))
+        if res.get("found"):
+            # Structure check from the disassembler: one function fills the table (table_init) and one
+            # registers the credentials. Strings nobody like that references are most likely chance.
+            def users(group: str) -> Counter:
+                return Counter(f for e in res[group] for f in set(self.data_refs.get(e["addr"], [])))
+
+            table_fn = [f for f, n in users("entries").most_common(1) if n >= 4]
+            if table_fn:
+                res["table_init_function"] = _hex(table_fn[0])
+            cred_fns = {f for f, n in users("other_decoded_strings").items() if n >= 4}
+            if cred_fns:
+                res["credential_functions"] = [_hex(f) for f in sorted(cred_fns)]
+                res["credential_strings"] = [e for e in res["other_decoded_strings"]
+                                             if cred_fns & set(self.data_refs.get(e["addr"], []))]
+                res["other_decoded_strings"] = [e for e in res["other_decoded_strings"]
+                                                if e not in res["credential_strings"]][:25]
+        for group in ("entries", "other_decoded_strings", "credential_strings"):
+            for e in res.get(group, []):
+                e["addr"] = _hex(e["addr"])
+        return res
+
+    def whole_strings(self, addr: int, n: int, key: int = 0) -> list[str]:
+        """The readable strings that the n bytes at addr are part of, each from its first byte to its last.
+
+        The caller picks the window, so the window must not decide where a string starts or stops:
+        read from the middle of "cnc.example.test" it would yield "example.test", as if the sample
+        held that. A string ends at an unprintable byte or at the end of its memory block. With a
+        key the bytes are decoded first, and a stored zero still ends a string: it terminates the
+        literal, whatever it decodes to. (The extractor reads a zero the same way where no code
+        reference tells it better, so a string that contains the key's own character comes in
+        pieces here too.) A string that runs on for more than STRING_REACH bytes past the window
+        is left out, not cut."""
+        b = next(b for b in self.blocks if b["start"] <= addr < b["start"] + b["size"])
+        base, top = b["off"], b["off"] + b["size"]
+        at = base + addr - b["start"]
+        lo, hi = max(base, at - STRING_REACH), min(top, at + n + STRING_REACH)
+        text = self.mem[lo:hi].translate(bytes(i ^ key if i else 0 for i in range(256)))
+        out = []
+        for m in re.finditer(rb"[\x20-\x7e]{2,}", text):
+            touches = m.end() > at - lo and m.start() < at - lo + n
+            cut = (m.start() == 0 and lo > base) or (m.end() == len(text) and hi < top)
+            if touches and not cut:
+                out.append(m.group().decode())
+        return out
 
 
 _dumps: dict[str, Dump] = {}
@@ -208,7 +294,9 @@ def t_ingest(a: dict, emit) -> dict:
         if name.lower().endswith(".zip"):
             emit({"code": "decrypt"})
             ex = tmp / "x"
-            p = subprocess.run(["7z", "x", "-y", "-pinfected", f"-o{ex}", str(src)],
+            # -tzip: without it 7-Zip tries every format it knows on a file that is not a zip, and
+            # each of those parsers would be one more that a hostile file can reach.
+            p = subprocess.run(["7z", "x", "-tzip", "-y", "-pinfected", f"-o{ex}", str(src)],
                                capture_output=True, text=True, timeout=180)
             files = [f for f in ex.rglob("*") if f.is_file() and not f.is_symlink()] if ex.exists() else []
             if p.returncode != 0 or len(files) != 1:
@@ -230,7 +318,7 @@ def t_ingest(a: dict, emit) -> dict:
         emit({"code": "identify"})
         res = intake.unpack(raw, tmp)
         out.mkdir(exist_ok=True)
-        (out / "sample.dat").write_bytes(_mask(res["path"].read_bytes()))
+        (out / "sample.dat").write_bytes(_seal(res["path"].read_bytes()))
         os.chmod(out / "sample.dat", 0o400)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)      # the clear copy never outlives the call
@@ -252,21 +340,25 @@ def t_analyze(a: dict, emit) -> dict:
     cached = (d / "dump.json").exists()
     t0 = time.time()
     if not cached:
-        proj, outd, clear = WORK / "proj", WORK / "dump", WORK / "clear"
-        for p in (proj, outd, clear):
+        proj, outd, clear, tmp = WORK / "proj", WORK / "dump", WORK / "clear", WORK / "tmp"
+        for p in (proj, outd, clear, tmp):
             shutil.rmtree(p, ignore_errors=True)
             p.mkdir(parents=True)
         (WORK / "home").mkdir(exist_ok=True)
         log_path = WORK / "ghidra.log"
+        # Ghidra keeps parts of the program in files in Java's temp directory and leaves them there
+        # when it is killed. Inside /work they are removed with everything else below. The JVM's own
+        # counters file in /tmp/hsperfdata_* would be left the same way, so it is not written.
+        env = {**os.environ, "JAVA_TOOL_OPTIONS": f"-Djava.io.tmpdir={tmp} -XX:-UsePerfData"}
         try:
-            (clear / "sample.elf").write_bytes(_mask((d / "sample.dat").read_bytes()))   # noexec tmpfs only
+            (clear / "sample.elf").write_bytes(_unseal((d / "sample.dat").read_bytes()))   # noexec tmpfs only
             cmd = [GHIDRA, str(proj), "perseus", "-import", str(clear / "sample.elf"),
                    "-scriptPath", "/app/ghidra_scripts", "-postScript", "DumpProgram.java", str(outd),
                    "-deleteProject", "-analysisTimeoutPerFile", "900"]
             with open(log_path, "w") as log:
                 # analyzeHeadless is a script that starts Java as a child. In its own process group,
                 # a timeout can stop both; killing the script alone leaves the JVM running.
-                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
                 while p.poll() is None:
                     time.sleep(3)
                     emit({"code": "ghidra", "seconds": int(time.time() - t0)})
@@ -277,10 +369,10 @@ def t_analyze(a: dict, emit) -> dict:
             if not (outd / "dump.json").exists():
                 tail = log_path.read_text(errors="replace")[-1500:]
                 raise ToolError(f"Ghidra could not analyse the sample:\n{tail}")
-            (d / "mem.dat").write_bytes(_mask((outd / "mem.bin").read_bytes()))
+            (d / "mem.dat").write_bytes(_seal((outd / "mem.bin").read_bytes()))
             shutil.move(str(outd / "dump.json"), str(d / "dump.json"))
-        finally:                                    # the clear copy and Ghidra's project, however it ended
-            for p in (clear, proj, outd):
+        finally:                                    # the clear copy and Ghidra's files, however it ended
+            for p in (clear, proj, outd, tmp):
                 shutil.rmtree(p, ignore_errors=True)
     dump = _dump(a)
     return {"cached": cached, "seconds": round(time.time() - t0, 1), "arch": dump.arch,
@@ -327,13 +419,24 @@ def t_decompile(a: dict, emit) -> dict:
     d = _dump(a)
     f = d.func_at(_addr(a.get("addr")))
     code = f.get("c") or "/* decompilation failed for this function */"
-    offset = _int(a, "offset", 0, 0, 10**7)
-    part = code[offset:offset + MAX_CODE]
+    # Whole lines only. A listing that could start or stop anywhere would let the caller cut a word
+    # in two and cite the piece as content of the sample: "1276(void)" out of "FUN_00401276(void)".
+    offset = min(_int(a, "offset", 0, 0, 10**7), len(code))
+    start = code.rfind("\n", 0, offset) + 1
+    if offset - start >= MAX_CODE:      # far into one very long line: going back to its start would never get past it
+        start = offset
+    end = len(code) if len(code) - start <= MAX_CODE else code.rfind("\n", start, start + MAX_CODE) + 1
+    if end <= start:                    # a single line longer than one call may return
+        end = start + MAX_CODE
     out = {"function": _hex(f["addr"]), "size": f["size"],
            "callers": [_hex(x) for x in f["callers"][:20]],
-           "callees": [_hex(x) for x in f["callees"][:30]], "code": part}
-    if offset + MAX_CODE < len(code):
-        out["truncated"] = f"{len(code) - offset - MAX_CODE} more characters; call again with offset={offset + MAX_CODE}"
+           "callees": [_hex(x) for x in f["callees"][:30]], "code": code[start:end]}
+    if end < len(code):
+        out["truncated"] = f"{len(code) - end} more characters; call again with offset={end}"
+    if not f.get("c"):
+        out["not_evidence"] = "there is no decompiled code for this function"
+    elif (start and code[start - 1] != "\n") or (end < len(code) and code[end - 1] != "\n"):
+        out["not_evidence"] = "this part is cut inside a line"
     return out
 
 
@@ -370,7 +473,8 @@ def t_read_bytes(a: dict, emit) -> dict:
     d = _dump(a)
     addr = _addr(a.get("addr"))
     data = d.read(addr, _int(a, "length", 64, 1, 256))
-    return {"addr": _hex(addr), "length": len(data), "hexdump": _dump_lines(addr, data)}
+    return {"addr": _hex(addr), "length": len(data), "hexdump": _dump_lines(addr, data),
+            "strings": d.whole_strings(addr, len(data))}
 
 
 def t_try_decode(a: dict, emit) -> dict:
@@ -387,55 +491,51 @@ def t_try_decode(a: dict, emit) -> dict:
     data = d.read(addr, _int(a, "length", 64, 1, 512))
     dec = bytes(c ^ key[i % len(key)] for i, c in enumerate(data))
     printable = sum(32 <= c < 127 or c == 0 for c in dec) / max(len(dec), 1)
-    parts = [p.decode() for p in dec.split(b"\x00") if len(p) >= 2 and all(32 <= c < 127 for c in p)]
-    return {"addr": _hex(addr), "key": key.hex(), "printable_ratio": round(printable, 2),
-            "decoded_strings": parts[:60], "hexdump": _dump_lines(addr, dec)[:12]}
+    # With a one-byte key the strings come whole, like those of read_bytes. They count as evidence
+    # only under the key the extractor found for this sample: over a short window some other key
+    # nearly always "decodes" whatever text is wanted (stored 888888 reads 666666 under a wrong key).
+    one = len(key) == 1
+    parts = d.whole_strings(addr, len(data), key[0]) if one else \
+        [p.decode() for p in dec.split(b"\x00") if len(p) >= 2 and all(32 <= c < 127 for c in p)]
+    return {"addr": _hex(addr), "key": key.hex(), "key_confirmed": one and d.config.get("key") == f"0x{key[0]:02x}",
+            "printable_ratio": round(printable, 2), "decoded_strings": parts[:60],
+            "hexdump": _dump_lines(addr, dec)[:12]}
 
 
 def t_extract_config(a: dict, emit) -> dict:
-    d = _dump(a)
-    res = mirai.extract(d.block_bytes(), sorted(d.data_refs))
-    if res.get("found"):
-        # Structure check from the disassembler: one function fills the table (table_init) and one
-        # registers the credentials. Strings nobody like that references are most likely chance.
-        def users(group: str) -> Counter:
-            return Counter(f for e in res[group] for f in set(d.data_refs.get(e["addr"], [])))
+    return _dump(a).config
 
-        table_fn = [f for f, n in users("entries").most_common(1) if n >= 4]
-        if table_fn:
-            res["table_init_function"] = _hex(table_fn[0])
-        cred_fns = {f for f, n in users("other_decoded_strings").items() if n >= 4}
-        if cred_fns:
-            res["credential_functions"] = [_hex(f) for f in sorted(cred_fns)]
-            res["credential_strings"] = [e for e in res["other_decoded_strings"]
-                                         if cred_fns & set(d.data_refs.get(e["addr"], []))]
-            res["other_decoded_strings"] = [e for e in res["other_decoded_strings"]
-                                            if e not in res["credential_strings"]][:25]
-    for group in ("entries", "other_decoded_strings", "credential_strings"):
-        for e in res.get(group, []):
-            e["addr"] = _hex(e["addr"])
-    return res
+
+def _scan(rules, sample: bytes) -> dict:
+    """A compiled rule against the sample and the clean files, within RULE_BUDGET_S for all of it.
+
+    The first scan that times out or fails ends the check and is reported. A file the rule did not
+    finish on has not been shown to be clean, and with no limit on the whole a slow rule would
+    keep the worker, which serves one request at a time, busy for an hour."""
+    clean = [p for p in sorted(glob.glob("/usr/bin/*"))[:400] if os.path.isfile(p) and os.access(p, os.R_OK)]
+    out = {"matches_sample": False, "clean_files_checked": 0, "false_positives": []}
+    deadline = time.time() + RULE_BUDGET_S
+    try:
+        out["matches_sample"] = bool(rules.match(data=sample, timeout=min(30, RULE_BUDGET_S)))
+        for p in clean:
+            left = int(deadline - time.time())
+            if left < 1:
+                raise yara.TimeoutError
+            if rules.match(filepath=p, timeout=min(10, left)) and len(out["false_positives"]) < 10:
+                out["false_positives"].append(p)
+            out["clean_files_checked"] += 1
+    except yara.Error:
+        out["timed_out"] = True
+    return out
 
 
 def t_check_rule(a: dict, emit) -> dict:
-    import yara  # only the worker image has it
-
     d = _dump(a)
     try:
         rules = yara.compile(source=str(a.get("rule", "")), includes=False)
     except yara.Error as e:
         return {"compiles": False, "error": str(e)[:400]}
-    hit = bool(rules.match(data=_mask((d.dir / "sample.dat").read_bytes()), timeout=30))
-    clean = [p for p in sorted(glob.glob("/usr/bin/*"))[:400] if os.path.isfile(p)]
-    false_pos = []
-    for p in clean:
-        try:
-            if rules.match(filepath=p, timeout=10):
-                false_pos.append(p)
-        except yara.Error:
-            pass
-    return {"compiles": True, "matches_sample": hit,
-            "clean_files_checked": len(clean), "false_positives": false_pos[:10]}
+    return {"compiles": True, **_scan(rules, _unseal((d.dir / "sample.dat").read_bytes()))}
 
 
 def _public_ipv4(n: int) -> bool:
@@ -449,7 +549,7 @@ def t_network_indicators(a: dict, emit) -> dict:
     hard-codes as a 32-bit constant (INET_ADDR). Every item really is in the binary; which one is
     the C2, and which is a decoy, is for the model to work out from the code."""
     d = _dump(a)
-    plaintext = [{"addr": _hex(s["addr"]), "value": s["value"][:200],
+    plaintext = [{"addr": _hex(s["addr"]), "value": _clip(s["value"], 200),
                   "used_by": [_hex(x) for x in d.data_refs.get(s["addr"], [])[:8]]}
                  for s in d.strings if _IPV4_TEXT.search(s["value"]) or _URLISH.search(s["value"])]
     constants = []
@@ -461,7 +561,7 @@ def t_network_indicators(a: dict, emit) -> dict:
             ip = n if d.big_endian else int.from_bytes(n.to_bytes(4, "big"), "little")
             if _public_ipv4(ip):
                 item = {"ip": str(ipaddress.IPv4Address(ip)), "constant": f"0x{n:08x}",
-                        "function": _hex(f["addr"]), "line": m.group(0).strip()[:160]}
+                        "function": _hex(f["addr"]), "line": _clip(m.group(0).strip(), 160)}
                 if item["ip"] in _RESOLVERS:
                     item["note"] = "well-known public DNS resolver"
                 constants.append(item)
@@ -477,7 +577,7 @@ def t_search_code(a: dict, emit) -> dict:
     for f in d.funcs.values():
         for line in (f.get("c") or "").splitlines():
             if needle in line.lower():
-                hits.append({"function": _hex(f["addr"]), "line": line.strip()[:200]})
+                hits.append({"function": _hex(f["addr"]), "line": _clip(line.strip(), 200)})
                 if len(hits) >= 50:
                     return {"matches": hits, "truncated": True}
     return {"matches": hits}
@@ -515,7 +615,7 @@ def t_inventory(a: dict, emit) -> dict:
         m = json.loads(path.read_text(encoding="utf-8"))
         mem = path.parent / "mem.dat"
         if "thumb" not in m and mem.exists():        # samples analysed before fingerprints existed
-            m["thumb"] = _cells(_mask(mem.read_bytes()), THUMB_CELLS)
+            m["thumb"] = _cells(_unseal(mem.read_bytes()), THUMB_CELLS)
             path.write_text(json.dumps(m), encoding="utf-8")
         out.append({k: m.get(k) for k in ("name", "sha256", "machine", "bits", "endian", "packer", "size", "thumb")}
                    | {"analysed": (path.parent / "dump.json").exists()})
@@ -570,5 +670,134 @@ def main() -> None:
         srv.serve_forever()
 
 
+def demo() -> None:
+    """Self-check of what only this side can test; run it inside the worker container:
+    python3 -m perseus.worker demo. It works in a temporary directory under /work, not in /cache."""
+    global INBOX, CACHE, WORK, RULE_BUDGET_S, GHIDRA_TIMEOUT_S, _iso_cache
+    import tarfile
+    import tempfile
+    import zipfile
+
+    quiet = lambda info: None  # noqa: E731
+    inbox, cache = INBOX, CACHE
+    root = Path(tempfile.mkdtemp(prefix="demo-", dir=WORK))
+    INBOX, CACHE, WORK = root / "inbox", root / "cache", root / "work"
+    try:
+        for p in (INBOX, CACHE, WORK):
+            p.mkdir()
+
+        # At rest: whatever the content, a stored file does not begin as an ELF file, and entries
+        # stored before the header existed still load.
+        hostile = bytes(c ^ 0x5A for c in b"\x7fELF") + bytes(60)         # its masked form starts with the ELF magic
+        assert _seal(hostile).startswith(_SEALED) and _unseal(_seal(hostile)) == hostile
+        assert hostile.translate(_MASK)[:4] == b"\x7fELF" and _unseal(hostile.translate(_MASK)) == hostile
+        (CACHE / ("0" * 64)).mkdir()
+        (CACHE / ("0" * 64) / "mem.dat").write_bytes(_seal(hostile))
+        assert all(c["ok"] for c in isolation()), isolation()
+        # A raw ELF in the inbox is reported, and work goes on; the fixtures are expected there.
+        (INBOX / "fixture-demo").write_bytes(b"\x7fELF" + bytes(60))
+        _iso_cache = (0.0, [])
+        assert all(c["ok"] for c in isolation()), isolation()
+        (INBOX / "sample.elf").write_bytes(b"\x7fELF" + bytes(60))
+        _iso_cache = (0.0, [])
+        assert [c["check"] for c in isolation() if not c["ok"]] == ["inbox_no_raw_elf"], isolation()
+        _require_isolation()
+        (INBOX / "sample.elf").unlink()
+
+        assert _clip("see evil.example.org now", 12) == "see " and _clip("short", 12) == "short"
+
+        # A made-up sample: whatever window a read asks for, it never cuts a string or a line of code.
+        host, key = b"cnc.example.test", 0x54
+        mem = b"\x01\x02" + host + b"\x00" + bytes(c ^ key for c in host) + bytes([key, 0]) + b"z" * 3000
+        code = "void FUN_00001276(void)\n{\n" + "  a = 1;\n" * 5 + "  b = " + "9" * 7000 + ";\n}\n"
+        made = CACHE / ("1" * 64)
+        made.mkdir()
+        (made / "meta.json").write_text("{}")
+        (made / "mem.dat").write_bytes(_seal(mem))
+        (made / "dump.json").write_text(json.dumps({
+            "arch": "demo", "data_refs": {},
+            "strings": [{"addr": 0x1002, "value": ("a " + "host.example." * 40)[:400]}],
+            "blocks": [{"name": "m", "start": 0x1000, "size": len(mem), "off": 0, "w": False, "x": False}],
+            "functions": [{"addr": 0x2000, "name": "f", "size": 4, "thunk": False, "callers": [], "callees": [],
+                           "c": code}]}))
+        at = {"sha256": "1" * 64}
+        assert t_read_bytes({**at, "addr": "0x1006", "length": 4}, quiet)["strings"] == [host.decode()]
+        decoded = t_try_decode({**at, "addr": hex(0x1000 + 19 + 4), "length": 4, "key": "54"}, quiet)
+        assert decoded["decoded_strings"] == [host.decode()] and not decoded["key_confirmed"], decoded
+        far = hex(0x1000 + len(mem) - 2000)                                     # inside a string too long to follow
+        assert t_read_bytes({**at, "addr": far, "length": 8}, quiet)["strings"] == []
+        assert t_strings(at, quiet)["strings"][0]["value"] == "a ", "a string cut at 400 characters keeps no half word"
+        first = t_decompile({**at, "addr": "0x2000", "offset": 12}, quiet)          # 12 is inside the function's name
+        assert first["code"].startswith("void FUN_00001276") and first["code"].endswith("a = 1;\n"), first["code"][-40:]
+        assert "not_evidence" not in first
+        second = t_decompile({**at, "addr": "0x2000", "offset": int(first["truncated"].rsplit("=", 1)[1])}, quiet)
+        assert second["not_evidence"] and len(second["code"]) == MAX_CODE          # one line longer than a call returns
+        third = t_decompile({**at, "addr": "0x2000", "offset": int(second["truncated"].rsplit("=", 1)[1])}, quiet)
+        assert third["not_evidence"] and third["code"].endswith(";\n}\n") and "truncated" not in third, third
+
+        # Intake, with one of the benign fixtures if they were built.
+        fixture = next(iter(sorted(inbox.glob("fixture-*"))), None)
+        if fixture:
+            with zipfile.ZipFile(INBOX / "ok.zip", "w") as z:
+                z.write(fixture, "sample")
+            meta = t_ingest({"name": "ok.zip"}, quiet)
+            stored = (CACHE / meta["sha256"] / "sample.dat").read_bytes()
+            assert stored.startswith(_SEALED) and len(_unseal(stored)) == meta["unpacked_size"], meta
+            with tarfile.open(INBOX / "tar.zip", "w") as z:                # 7-Zip must not fall back to other formats
+                z.add(fixture, "sample")
+            try:
+                t_ingest({"name": "tar.zip"}, quiet)
+                raise AssertionError("a tar archive named .zip was unpacked")
+            except ToolError:
+                pass
+            limit, intake.MAX_UNPACKED = intake.MAX_UNPACKED, 1000
+            try:
+                intake.unpack(fixture, INBOX)
+                raise AssertionError("an unpacked size over the limit was accepted")
+            except intake.IntakeError:
+                intake.MAX_UNPACKED = limit
+        header = bytearray(97)                                              # a short ELF header once sent repair_upx
+        header[:7] = b"\x7fELF\x01\x01\x01"                                 # to a negative offset
+        intake.repair_upx(bytes(header), intake.elf_info(bytes(header)))
+
+        # A rule that is true for every ELF file but slow on each must not pass as free of false positives.
+        if yara:
+            RULE_BUDGET_S = 2
+            slow = "rule r { condition: filesize < 100 or for all i in (1..2147483647) : (uint8(0) == 0x7f) }"
+            res = _scan(yara.compile(source=slow), b"\x7fELF" + bytes(60))
+            assert res["matches_sample"] and res.get("timed_out") and res["clean_files_checked"] < 300, res
+            quick = "rule r { condition: filesize < 100 and uint8(0) == 0x7f }"
+            res = _scan(yara.compile(source=quick), b"\x7fELF" + bytes(60))
+            assert res["matches_sample"] and "timed_out" not in res and res["clean_files_checked"] > 300, res
+            assert not res["false_positives"], res
+
+        # Ghidra killed at its time limit leaves no file and no process behind. The largest fixture
+        # already analysed is used, so that Ghidra is still at work when the limit passes.
+        done = [json.loads(m.read_text(encoding="utf-8")) for m in cache.glob("*/meta.json")]
+        done = sorted((m for m in done if m["name"].startswith("fixture-")), key=lambda m: m["unpacked_size"])
+        killed = "no fixture in the cache, Ghidra time limit not tested"
+        if done and os.path.exists(GHIDRA):
+            sha = done[-1]["sha256"]
+            (CACHE / sha).mkdir(exist_ok=True)
+            for name in ("meta.json", "sample.dat"):
+                shutil.copyfile(cache / sha / name, CACHE / sha / name)
+            GHIDRA_TIMEOUT_S = 20
+            try:
+                t_analyze({"sha256": sha}, quiet)
+                killed = "Ghidra finished within the limit, kill not tested"
+            except ToolError as e:
+                assert "timed out" in str(e), e
+                killed = "Ghidra killed at the limit"
+            time.sleep(1)
+            left = sorted(p.name for p in WORK.iterdir())
+            assert left in (["ghidra.log", "home"], ["home"]), left
+            assert not glob.glob("/tmp/*/*") + glob.glob("/var/tmp/*/*"), "Ghidra or Java left files outside /work"
+            states = [Path(p).read_text().rsplit(")", 1)[1].split()[0] for p in glob.glob("/proc/[0-9]*/stat")]
+            assert "Z" not in states, "a killed process was not reaped; the container needs an init (init: true)"
+        print(f"worker ok ({killed})")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    main()
+    demo() if sys.argv[1:] == ["demo"] else main()

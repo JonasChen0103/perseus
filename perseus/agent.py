@@ -90,7 +90,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                 args = json.loads(tc["function"]["arguments"] or "{}")
                 if not isinstance(args, dict):
                     raise ValueError
-            except ValueError:
+            except (ValueError, RecursionError):        # not JSON, or JSON nested too deep to parse
                 args, bad = {}, True
             else:
                 bad = False
