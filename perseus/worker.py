@@ -472,21 +472,27 @@ def t_search_code(a: dict, emit) -> dict:
     return {"matches": hits}
 
 
-def t_bytemap(a: dict, emit) -> dict:
-    """A coarse picture of the memory image for the viewer. Each cell is four hex digits: how much of
-    that slice (0-15) is zero bytes, printable ASCII, other values below 0x80, and values >= 0x80."""
-    d = _dump(a)
-    total = len(d.mem)
-    size = max(-(-total // _int(a, "cells", 960, 64, 2048)), 1)
+def _cells(mem: bytes, count: int) -> str:
+    """A coarse picture of a memory image. Each cell is four hex digits: how much of that slice
+    (0-15) is zero bytes, printable ASCII, other values below 0x80, and values >= 0x80."""
+    size = max(-(-len(mem) // count), 1)
     cells = []
-    for i in range(0, total, size):
-        chunk = d.mem[i:i + size]
+    for i in range(0, len(mem), size):
+        chunk = mem[i:i + size]
         zero = chunk.count(0)
         text = sum(32 <= c < 127 for c in chunk)
         high = sum(c >= 0x80 for c in chunk)
         counts = (zero, text, len(chunk) - zero - text - high, high)
         cells.append("".join(f"{min(15, round(15 * v / len(chunk))):x}" for v in counts))
-    return {"total": total, "cells": "".join(cells),
+    return "".join(cells)
+
+
+THUMB_CELLS = 72     # the small fingerprint shown next to each sample in the viewer
+
+
+def t_bytemap(a: dict, emit) -> dict:
+    d = _dump(a)
+    return {"total": len(d.mem), "cells": _cells(d.mem, _int(a, "cells", 960, 64, 2048)),
             "blocks": [{"name": b["name"], "start": b["start"], "size": b["size"], "off": b["off"],
                         "x": b["x"]} for b in d.blocks]}
 
@@ -494,10 +500,14 @@ def t_bytemap(a: dict, emit) -> dict:
 def t_inventory(a: dict, emit) -> dict:
     """What is already known about the samples that have been through intake."""
     out = []
-    for meta in sorted(CACHE.glob("*/meta.json")):
-        m = json.loads(meta.read_text(encoding="utf-8"))
-        out.append({k: m.get(k) for k in ("name", "sha256", "machine", "bits", "endian", "packer", "size")}
-                   | {"analysed": (meta.parent / "dump.json").exists()})
+    for path in sorted(CACHE.glob("*/meta.json")):
+        m = json.loads(path.read_text(encoding="utf-8"))
+        mem = path.parent / "mem.dat"
+        if "thumb" not in m and mem.exists():        # samples analysed before fingerprints existed
+            m["thumb"] = _cells(_mask(mem.read_bytes()), THUMB_CELLS)
+            path.write_text(json.dumps(m), encoding="utf-8")
+        out.append({k: m.get(k) for k in ("name", "sha256", "machine", "bits", "endian", "packer", "size", "thumb")}
+                   | {"analysed": (path.parent / "dump.json").exists()})
     return {"samples": out}
 
 
