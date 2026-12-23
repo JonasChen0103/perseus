@@ -77,8 +77,9 @@ def schema(lang: str = "zh") -> list[dict]:
            {"addr": _ADDR, "length": {"type": "integer"}}, ("addr",)),
         fn("try_decode",
            "XOR-decodes bytes at an address with a key you propose (hex, 1 to 4 bytes) and shows the result. "
-           "Use it to test a hypothesis about the key. Only a decoding with the key that extract_config "
-           "found (key_confirmed in the result) counts as evidence for the report.",
+           "Use it to test a hypothesis about the key. A decoding counts as evidence for the report only "
+           "with the key that extract_config found (key_confirmed in the result) and only for bytes near "
+           "the table it found (the result says not_evidence otherwise).",
            {"addr": _ADDR, "length": {"type": "integer"}, "key": {"type": "string", "description": "hex, e.g. 22"}},
            ("addr", "key")),
         fn("check_rule", "Compiles a YARA rule and runs it against the sample and about 400 clean system binaries. "
@@ -101,10 +102,14 @@ def content(name: str, r: dict) -> dict | None:
 
     The content must also be whole: where one piece of it starts and stops is never for the model
     to choose. The worker sees to that. It returns strings from their first byte to their last and
-    code in whole lines, whatever window was asked for, and marks a result it could not keep whole."""
+    code in whole lines, whatever window was asked for. A result it could not keep whole it marks
+    not_evidence, and so it marks a decoding of bytes away from the config table: there the
+    sample's own key, too, turns stored bytes into short strings that the sample does not hold."""
     def col(rows, key: str) -> list[str]:
         return [str(x[key]) for x in rows or [] if x.get(key) not in (None, "")]
 
+    if r.get("not_evidence"):
+        return None
     if name == "extract_config":
         rows = [e for g in ("entries", "other_decoded_strings", "credential_strings") for e in r.get(g) or []]
         return {"strings": col(rows, "text"), "ports": [e["port"] for e in rows if e.get("port")]}
@@ -115,7 +120,7 @@ def content(name: str, r: dict) -> dict | None:
         return {"strings": col(r.get("plaintext_strings"), "value") + col(consts, "ip"), "code": col(consts, "line")}
     if name == "search_code":
         return {"code": col(r.get("matches"), "line")}
-    if name == "decompile" and not r.get("not_evidence"):
+    if name == "decompile":
         return {"code": [str(r.get("code", ""))]}
     if name == "read_bytes":        # the strings, not the hexdump: a dump stops where the model told it to
         return {"strings": [str(x) for x in r.get("strings") or []]}

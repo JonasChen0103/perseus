@@ -9,6 +9,9 @@ from . import llm, tools, verify
 
 SKILL_DIR = Path(os.environ.get("PERSEUS_SKILLS", "/app/skills")) / "mirai"
 MAX_STEPS = int(os.environ.get("PERSEUS_MAX_STEPS", "30"))
+# Tool calls in one run. A turn can hold any number of them and a single check_rule may take two
+# minutes, so turns alone do not bound a run. Recorded runs made at most three calls in a turn.
+MAX_CALLS = 3 * MAX_STEPS
 # Characters of conversation kept before old tool output is trimmed (~4 chars per token).
 CONTEXT_CHARS = int(os.environ.get("PERSEUS_CONTEXT_CHARS", "60000"))
 TRIMMED = "\n[older tool output trimmed to save context]"
@@ -57,7 +60,8 @@ def _shrink(messages: list[dict]) -> None:
 
 def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> dict | None:
     """Runs the analysis. lang is the language the model writes in for people ("zh" or "en").
-    Returns {"report", "verification"} or None if the model never finished."""
+    Returns {"report", "verification"} or None if the model never finished: it ran out of turns
+    (MAX_STEPS) or of tool calls (MAX_CALLS)."""
     schema = tools.schema(lang)
     language = tools.LANGUAGES.get(lang, tools.LANGUAGES["zh"])
     messages = [
@@ -65,7 +69,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
         {"role": "user", "content": "Analyse this sample.\nIntake result: " + json.dumps(meta, ensure_ascii=False)},
     ]
     evidence: dict = {"strings": [], "code": [], "ports": []}      # sample content seen so far, untrimmed
-    submits = nudges = 0
+    submits = nudges = made = 0
 
     for step in range(1, MAX_STEPS + 1):
         _shrink(messages)
@@ -84,7 +88,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
             continue
 
         final = None
-        for tc in calls:
+        for tc in calls[:MAX_CALLS - made]:
             name = tc["function"]["name"]
             try:
                 args = json.loads(tc["function"]["arguments"] or "{}")
@@ -116,6 +120,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
             emit({"type": "tool_result", "step": step, "name": name, "ok": ok, "text": content[:20000]})
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
 
-        if final:
+        made += len(calls)
+        if final or made >= MAX_CALLS:      # out of calls: the rest of this turn's are not run
             return final
     return None

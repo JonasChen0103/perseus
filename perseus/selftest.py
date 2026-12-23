@@ -6,14 +6,16 @@ the sample past verification by making tools repeat it back. The report that cit
 rejected, and the corrected one accepted.
 
 After that it tries the other ways around verification that were once open: cutting a piece out of a
-longer value with a read window, decoding with a key of its own choosing, and report items that
-share a check. It ends with the model stage failing in several ways, and the viewer's backend and the
-downloader given requests and replies they must refuse.
+longer value with a read window, decoding with a key of its own choosing or away from the table, and
+report items that share a check. It ends with the model stage failing in several ways, a download
+that holds another file than the one asked for, and the viewer's backend and the downloader given
+requests and replies they must refuse.
 
   python3 -m perseus.selftest [inbox file]        default: fixture-x64
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -22,7 +24,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import fetch, llm, pipeline, stix, tools, verify, web
+from . import agent, census, client, fetch, llm, pipeline, stix, tools, verify, web
 
 FAKE = "evil-c2.attacker.example"      # in no sample; every tool is asked to say it anyway
 FAKE_PORT = 31337                      # likewise for numbers: no fixture uses this port
@@ -151,7 +153,7 @@ def export_collisions(sample: dict, table: dict) -> None:
     assert len({o["name"] for o in objects if o["type"] == "indicator"}) == 2, objects
 
 
-def model_failures(name: str) -> None:
+def model_failures(name: str, sha: str) -> None:
     """However the model stage ends, the run ends with what the deterministic extractor found."""
     stats = {"seconds": 0.0, "ttft": 0.0, "out_tokens": 0, "tok_s": 0.0, "in_tokens": None}
 
@@ -169,11 +171,19 @@ def model_failures(name: str) -> None:
             msg = _call("strings")
             msg["tool_calls"][0]["function"]["arguments"] = "[" * 100000
             return msg, "", stats
-        return {"role": "assistant", "content": "done"}, "", stats
+        # three characters that JSON leaves as they are and that some readers take for a line break
+        return {"role": "assistant", "content": "done\u2028\u2029\x85"}, "", stats
+
+    def flood(messages, tools, on_text=None, session=""):
+        msg = _call("sample_info")
+        msg["tool_calls"] *= 2 * agent.MAX_CALLS        # in one turn, twice the calls a whole run may make
+        return msg, "", stats
 
     runs, pipeline.RUNS = pipeline.RUNS, Path(tempfile.mkdtemp())      # these runs are not worth keeping
+    download, recent = fetch.download, fetch.recent
     try:
-        for chat, reason in ((down, "error"), (broken, "error"), (garbled, "no_report")):
+        for chat, reason, calls in ((down, "error", 0), (broken, "error", 0), (garbled, "no_report", 2),
+                                    (flood, "no_report", agent.MAX_CALLS)):
             llm.chat = chat
             events: list[dict] = []
             run_id = f"{pipeline.new_run_id()}-{chat.__name__}"
@@ -183,9 +193,32 @@ def model_failures(name: str) -> None:
             assert status == "failed" and ended == [reason], (chat.__name__, status, ended)
             assert [e["config"]["found"] for e in events if e["type"] == "fallback"] == [True], (chat.__name__, errors)
             assert len(errors) == (reason == "error") and not any("internal error" in e for e in errors), errors
+            assert sum(e["type"] == "tool_call" for e in events) == calls, (chat.__name__, calls)
+            # splitlines() breaks at more than "\n": the log must be one event to a line for such a reader too
             logged = (pipeline.RUNS / run_id / "events.jsonl").read_text(encoding="utf-8").splitlines()
             assert [json.loads(line)["type"] for line in logged] == [e["type"] for e in events]
+        # A log written before those characters were escaped holds them as they are, and still loads whole.
+        (pipeline.RUNS / "old").mkdir()
+        (pipeline.RUNS / "old" / "events.jsonl").write_text(
+            '{"type": "say", "text": "a\u2028b\u2029c\x85d"}\n{"type": "done", "status": "failed"}\n', encoding="utf-8")
+        assert [e["type"] for e in web._events("old")] == ["say", "done"], "the log was cut inside an event"
+
+        # Asked for by SHA256, the archive that arrives must hold that sample. Here whatever is asked
+        # for, the fixture arrives: under another hash it is refused at intake, under its own it goes on.
+        fetch.download, llm.chat = lambda sha256: name, down
+        for asked, taken in (("0" * 64, False), (sha.upper(), True)):
+            events = []
+            pipeline.run(f"{pipeline.new_run_id()}-download-{taken}", "sha256", asked, echo=events.append)
+            errors = [e["text"] for e in events if e["type"] == "error"]
+            assert any(e["type"] == "sample" for e in events) == taken, (asked, errors)
+            assert len(errors) == 1 and ("asked for" in errors[0]) != taken and "internal error" not in errors[0], errors
+        # The census downloads by hash too, and must not put down as one sample what it found in another.
+        fetch.recent = lambda signature, count: [{"sha256": h, "first_seen": ""} for h in ("0" * 64, sha)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = Path(census.census("selftest", 2)).read_text(encoding="utf-8").splitlines()[-2:]
+        assert "FAILED" in rows[0] and "FAILED" not in rows[1] and sha[:16] in rows[1], rows
     finally:
+        fetch.download, fetch.recent = download, recent
         shutil.rmtree(pipeline.RUNS)
         pipeline.RUNS = runs
 
@@ -223,16 +256,39 @@ def outside_requests() -> None:
     head = get("/")[1]
     assert "Python" not in head and "base-uri 'none'" in head and "form-action 'none'" in head, head
 
+    # The isolation checks on the start page: the worker's last answer while it is busy, and no
+    # answer at all once it fails, which is not the same as passing.
+    def unanswered(cause):
+        def call(*args, **kwargs):
+            raise client.WorkerError("no answer") from cause
+        return call
+
+    call, shown = client.call, web._isolation()
+    try:
+        assert shown, "the worker did not report its isolation checks"
+        client.call = unanswered(TimeoutError())
+        assert web._isolation() == shown
+        client.call = unanswered(None)
+        assert web._isolation() is None, "a failed isolation check still shows the earlier result"
+    finally:
+        client.call = call
+
     post = fetch._post
     try:
         long = json.dumps({"query_status": "x" * 100000}).encode()
+        rows = json.dumps({"query_status": "ok", "data": [1, {"file_type": "elf"}, {"file_type": "elf", "sha256_hash": 5},
+                                                         {"file_type": "elf", "sha256_hash": "0" * 64}]}).encode()
         for body in (b"[1]", b'"x"', b"null", b"\xff", b"[" * 100000, long):
             fetch._post = lambda fields, body=body: body
-            try:
-                fetch.download("0" * 64)
-                raise AssertionError("a reply that is not a zip was stored")
-            except fetch.FetchError as e:
-                assert len(str(e)) < 300, len(str(e))
+            for ask in (lambda: fetch.download("0" * 64), fetch.recent):
+                try:
+                    ask()
+                    raise AssertionError("a reply that is not what was asked for was accepted")
+                except fetch.FetchError as e:
+                    assert len(str(e)) < 400, len(str(e))
+        for body in (b'{"query_status": "ok", "data": "x"}', b'{"query_status": "ok"}', rows):
+            fetch._post = lambda fields, body=body: body
+            assert [s["sha256"] for s in fetch.recent()] == ["0" * 64] * (body is rows), body[:60]
     finally:
         fetch._post = post
 
@@ -275,6 +331,14 @@ def main(name: str) -> None:
     assert [c["why"] for c in probe["checks"]] == ["address_not_seen", "port_not_seen"], probe["checks"]
     assert tools.dispatch("try_decode", {"addr": addr, "key": table["key"]}, sha)[2], "the sample's own key is evidence"
     assert not tools.dispatch("try_decode", {"addr": addr, "key": "deadbeef"}, sha)[2], "a longer key is not"
+    # Nor is the sample's own key away from its table: over code and other data it gives short strings by chance.
+    start = json.loads(tools.dispatch("sample_info", {}, sha)[1])["memory_blocks"][0]["start"]
+    _, away, counted = tools.dispatch("try_decode", {"addr": start, "key": table["key"]}, sha)
+    assert json.loads(away)["key_confirmed"] and counted is None, "the right key far from the table is evidence"
+    # What the worker marks as not evidence is not counted, whichever tool it comes from.
+    for tool, result in (("decompile", {"code": f"x {FAKE_PORT}"}),
+                         ("try_decode", {"decoded_strings": [FAKE], "key_confirmed": True})):
+        assert tools.content(tool, result) and tools.content(tool, {**result, "not_evidence": "cut"}) is None, tool
     cut_values(sha, table, c2)
     # The tools' own words (field names, the algorithm's name) are not the sample's.
     own = {"strings": [], "code": [], "ports": [], **tools.dispatch("extract_config", {}, sha)[2],
@@ -290,7 +354,7 @@ def main(name: str) -> None:
     assert not any(x in text for x in (FAKE, "invented.example.net", "T9999")), "a refused item reached the export"
     export_collisions(next(e for e in events if e["type"] == "sample"), table)
 
-    model_failures(name)
+    model_failures(name, sha)
     outside_requests()
     print(f"selftest ok: {name}: invented C2 rejected, corrected report accepted, {passed} checks passed")
 

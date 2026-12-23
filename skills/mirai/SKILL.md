@@ -62,8 +62,9 @@ than two or three calls. Report what you could not establish instead.
   `list_functions sort: xor`, `decompile` candidates, look for the key constant and the data it is
   applied to, then test your hypothesis with `try_decode`. A correct key gives readable strings.
   Strings decoded this way cannot go in the report: a decoding counts as evidence only with the
-  key that `extract_config` found (`key_confirmed` in the result). Describe the cipher and the key
-  in `encryption` and leave the strings out.
+  key that `extract_config` found (`key_confirmed` in the result), and only for bytes near the
+  table it found (the result says `not_evidence` otherwise). Describe the cipher and the key in
+  `encryption` and leave the strings out.
 - If you see the constant `expand 32-byte k` it is ChaCha20; a 256-step swap loop is RC4. These
   cannot be decoded with the tools here. Report the algorithm you observed and state that the
   config could not be decrypted statically. Do not guess a C2.

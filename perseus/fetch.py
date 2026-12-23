@@ -36,8 +36,21 @@ def _post(fields: dict) -> bytes:
         raise FetchError(f"MalwareBazaar request failed: {type(e).__name__}: {e}") from e
 
 
+def _reply(body: bytes) -> dict:
+    """A reply that should be a JSON object. It is not ours to trust: it may be any JSON value, of
+    any size, or no JSON at all."""
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise FetchError("MalwareBazaar: unexpected response")
+    return data
+
+
 def download(sha256: str) -> str:
-    """Saves <sha256>.zip to the inbox and returns its file name."""
+    """Saves <sha256>.zip to the inbox and returns its file name. Whether the archive holds that
+    sample is not known here: pass the hash to the worker's ingest, which checks it."""
     sha256 = sha256.strip().lower()
     if not _SHA.fullmatch(sha256):
         raise FetchError("that is not a SHA256 hash (64 hex characters)")
@@ -48,13 +61,7 @@ def download(sha256: str) -> str:
     if len(body) > MAX_ZIP:
         raise FetchError("sample archive is larger than 60 MB")
     if not body.startswith(b"PK"):
-        try:
-            data = json.loads(body)
-        except (ValueError, RecursionError):
-            data = None
-        # The reply is not ours to trust: it may be any JSON value, of any size.
-        status = data.get("query_status", "unknown error") if isinstance(data, dict) else "unexpected response"
-        raise FetchError(f"MalwareBazaar: {str(status)[:200]}")
+        raise FetchError(f"MalwareBazaar: {str(_reply(body).get('query_status', 'unknown error'))[:200]}")
     tmp = INBOX / (name + ".part")
     tmp.write_bytes(body)
     os.chmod(tmp, 0o444)
@@ -65,9 +72,11 @@ def download(sha256: str) -> str:
 def recent(signature: str = "Mirai", limit: int = 30) -> list[dict]:
     """Recent ELF samples that MalwareBazaar's signature names as this family, newest first.
     (The tag query times out server-side for a family as large as Mirai; the signature query does not.)"""
-    data = json.loads(_post({"query": "get_siginfo", "signature": signature, "limit": str(min(limit * 2, 1000))}))
+    data = _reply(_post({"query": "get_siginfo", "signature": signature, "limit": str(min(limit * 2, 1000))}))
     if data.get("query_status") != "ok":
-        raise FetchError(f"MalwareBazaar: {data.get('query_status')}: {str(data.get('data', ''))[:160]}")
+        raise FetchError(f"MalwareBazaar: {str(data.get('query_status'))[:200]}: {str(data.get('data', ''))[:160]}")
+    rows = data.get("data")
     return [{"sha256": d["sha256_hash"], "first_seen": d.get("first_seen"), "size": d.get("file_size"),
              "signature": d.get("signature"), "tags": d.get("tags") or []}
-            for d in data.get("data", []) if d.get("file_type") == "elf"][:limit]
+            for d in (rows if isinstance(rows, list) else [])
+            if isinstance(d, dict) and d.get("file_type") == "elf" and isinstance(d.get("sha256_hash"), str)][:limit]

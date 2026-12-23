@@ -37,7 +37,7 @@ def census(signature: str, count: int) -> str:
         row = {"sha256": s["sha256"], "seen": (s["first_seen"] or "")[:10], "cpu": "", "packer": "",
                "functions": "", "config": "", "c2": ""}
         try:
-            meta = client.call("ingest", {"name": fetch.download(s["sha256"])})
+            meta = client.call("ingest", {"name": fetch.download(s["sha256"]), "sha256": s["sha256"]})
             row["cpu"], row["packer"] = f"{meta['machine']} {meta['bits']}", meta["packer"]
             row["functions"] = client.call("analyze", {"sha256": meta["sha256"]})["functions"]
             cfg = client.call("extract_config", {"sha256": meta["sha256"]})

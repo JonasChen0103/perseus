@@ -33,17 +33,9 @@ _active: str | None = None
 
 
 def _events(run_id: str, since: int = 0) -> list[dict]:
-    path = pipeline.RUNS / run_id / "events.jsonl"
-    if not _RUN_ID.fullmatch(run_id) or not path.is_file():
+    if not _RUN_ID.fullmatch(run_id) or not (pipeline.RUNS / run_id / "events.jsonl").is_file():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    out = []
-    for line in lines[since:]:
-        try:
-            out.append(json.loads(line))
-        except ValueError:      # a line still being written
-            break
-    return out
+    return pipeline.read_events(run_id, since)
 
 
 def _runs() -> list[dict]:
@@ -85,8 +77,11 @@ def _isolation() -> list[dict] | None:
     global _last_isolation
     try:
         _last_isolation = client.call("isolation", timeout=2)["checks"]
-    except client.WorkerError:
-        pass
+    except client.WorkerError as e:
+        # Busy shows as a timeout, or as a connection that is not taken once its queue is full.
+        # Any other failure means the checks were not made, and the earlier answer no longer stands.
+        if not isinstance(e.__cause__, (TimeoutError, BlockingIOError)):
+            _last_isolation = None
     return _last_isolation
 
 

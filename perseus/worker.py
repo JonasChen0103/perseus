@@ -104,17 +104,24 @@ def isolation() -> list[dict]:
         except OSError:
             return False
 
-    def elf_among(paths) -> bool:
+    def no_elf(listing) -> bool | None:
+        """True if none of the files that listing() gives starts as an ELF file, False if one does.
+        None if none that could be read does, but a file or the directory itself could not be
+        read: then not everything was looked at."""
+        try:
+            paths = list(listing())
+        except OSError:
+            return None
+        verdict: bool | None = True
         for p in paths:
-            if p.is_file() and not p.is_symlink():
-                with open(p, "rb") as f:
-                    if f.read(4) == b"\x7fELF":
-                        return True
-        return False
-
-    # A sample belongs in the inbox as the password-protected zip it was shared in. A raw ELF there
-    # is a runnable file on a volume that the networked container mounts too.
-    raw_in_inbox = INBOX.is_dir() and elf_among(p for p in INBOX.iterdir() if not p.name.startswith("fixture-"))
+            try:
+                if p.is_file() and not p.is_symlink():
+                    with open(p, "rb") as f:
+                        if f.read(4) == b"\x7fELF":
+                            return False
+            except OSError:
+                verdict = None
+        return verdict
 
     checks = [
         ("no_network", sorted(os.listdir("/sys/class/net")) == ["lo"]),
@@ -123,10 +130,15 @@ def isolation() -> list[dict]:
         ("no_new_privileges", re.search(r"NoNewPrivs:\s*1", status) is not None),
         ("readonly_root", not root_writable()),
         ("work_noexec", "noexec" in mounts.get("/work", [])),
-        ("nothing_runnable_at_rest", not elf_among(CACHE.glob("*/*"))),
-        ("inbox_no_raw_elf", not raw_in_inbox),
+        ("nothing_runnable_at_rest", no_elf(lambda: CACHE.glob("*/*"))),
+        # A sample belongs in the inbox as the password-protected zip it was shared in. A raw ELF
+        # there is a runnable file on a volume that the networked container mounts too.
+        ("inbox_no_raw_elf", no_elf(lambda: [p for p in INBOX.iterdir() if not p.name.startswith("fixture-")])
+         if INBOX.is_dir() else True),
     ]
-    _iso_cache = (time.time(), [{"check": name, "ok": bool(ok)} for name, ok in checks])
+    # A check that could not read what it is about was not made. It does not pass, and it says why.
+    _iso_cache = (time.time(), [{"check": name, "ok": bool(ok), **({"unreadable": True} if ok is None else {})}
+                                for name, ok in checks])
     return _iso_cache[1]
 
 
@@ -226,6 +238,11 @@ class Dump:
                 e["addr"] = _hex(e["addr"])
         return res
 
+    @functools.cached_property
+    def table(self) -> list[int]:
+        """Where the table entries and the credentials that the extractor found are stored."""
+        return [int(e["addr"], 16) for group in ("entries", "credential_strings") for e in self.config.get(group, [])]
+
     def whole_strings(self, addr: int, n: int, key: int = 0) -> list[str]:
         """The readable strings that the n bytes at addr are part of, each from its first byte to its last.
 
@@ -235,17 +252,28 @@ class Dump:
         key the bytes are decoded first, and a stored zero still ends a string: it terminates the
         literal, whatever it decodes to. (The extractor reads a zero the same way where no code
         reference tells it better, so a string that contains the key's own character comes in
-        pieces here too.) A string that runs on for more than STRING_REACH bytes past the window
-        is left out, not cut."""
+        pieces here too.) A string is left out, not cut, if it runs on for more than STRING_REACH
+        bytes past the window, or into another block that begins or ends at the very address
+        where this one stops: only the part in this block could be given."""
         b = next(b for b in self.blocks if b["start"] <= addr < b["start"] + b["size"])
         base, top = b["off"], b["off"] + b["size"]
         at = base + addr - b["start"]
         lo, hi = max(base, at - STRING_REACH), min(top, at + n + STRING_REACH)
-        text = self.mem[lo:hi].translate(bytes(i ^ key if i else 0 for i in range(256)))
+        decoded = bytes(i ^ key if i else 0 for i in range(256))
+        text = self.mem[lo:hi].translate(decoded)
+
+        def runs_on(a: int) -> bool:
+            """True if the byte at a, just outside this block, belongs to another one and reads as text."""
+            try:
+                return 32 <= decoded[self.read(a, 1)[0]] < 127
+            except (ToolError, IndexError):
+                return False
+
         out = []
         for m in re.finditer(rb"[\x20-\x7e]{2,}", text):
             touches = m.end() > at - lo and m.start() < at - lo + n
-            cut = (m.start() == 0 and lo > base) or (m.end() == len(text) and hi < top)
+            cut = (m.start() == 0 and (lo > base or runs_on(b["start"] - 1))) or \
+                  (m.end() == len(text) and (hi < top or runs_on(b["start"] + b["size"])))
             if touches and not cut:
                 out.append(m.group().decode())
         return out
@@ -311,6 +339,11 @@ def t_ingest(a: dict, emit) -> dict:
 
         data = raw.read_bytes()
         sha = hashlib.sha256(data).hexdigest()
+        # An archive downloaded by hash is stored under the hash that was asked for, unopened. What
+        # it holds is first seen here, and anything else is refused before it is kept.
+        wanted = str(a.get("sha256") or "").strip().lower()
+        if wanted and wanted != sha:
+            raise ToolError(f"the archive does not hold the sample that was asked for: its SHA256 is {sha}")
         out = CACHE / sha
         if (out / "meta.json").exists():
             return json.loads((out / "meta.json").read_text(encoding="utf-8"))
@@ -494,12 +527,21 @@ def t_try_decode(a: dict, emit) -> dict:
     # With a one-byte key the strings come whole, like those of read_bytes. They count as evidence
     # only under the key the extractor found for this sample: over a short window some other key
     # nearly always "decodes" whatever text is wanted (stored 888888 reads 666666 under a wrong key).
+    # And only near the table it found: applied to code or other data, the right key too turns
+    # stored bytes into short strings that the sample does not hold.
     one = len(key) == 1
     parts = d.whole_strings(addr, len(data), key[0]) if one else \
         [p.decode() for p in dec.split(b"\x00") if len(p) >= 2 and all(32 <= c < 127 for c in p)]
-    return {"addr": _hex(addr), "key": key.hex(), "key_confirmed": one and d.config.get("key") == f"0x{key[0]:02x}",
-            "printable_ratio": round(printable, 2), "decoded_strings": parts[:60],
-            "hexdump": _dump_lines(addr, dec)[:12]}
+    out = {"addr": _hex(addr), "key": key.hex(), "key_confirmed": one and d.config.get("key") == f"0x{key[0]:02x}",
+           "printable_ratio": round(printable, 2), "decoded_strings": parts[:60],
+           "hexdump": _dump_lines(addr, dec)[:12]}
+    if out["key_confirmed"] and not all(any(abs(x - e) <= mirai.TABLE_MARGIN for e in d.table)
+                                        for x in (addr, addr + len(data) - 1)):
+        out["not_evidence"] = "these bytes are not near the table extract_config found"
+    if one and 32 <= key[0] < 127:
+        out["note"] = (f"the key is the character {chr(key[0])!r}, which is stored as a zero byte, and a stored "
+                       f"zero ends a string here: a string that contains that character is shown in pieces")
+    return out
 
 
 def t_extract_config(a: dict, emit) -> dict:
@@ -703,29 +745,66 @@ def demo() -> None:
         assert [c["check"] for c in isolation() if not c["ok"]] == ["inbox_no_raw_elf"], isolation()
         _require_isolation()
         (INBOX / "sample.elf").unlink()
+        # A file that cannot be read was not checked, nor was anything in an inbox that cannot be
+        # listed. In the inbox that is said, and work goes on. The cache holds only the worker's
+        # own files, and there it stops work.
+        (INBOX / "private.zip").write_bytes(b"PK")
+        for locked in (INBOX / "private.zip", INBOX):
+            os.chmod(locked, 0)
+            _iso_cache = (0.0, [])
+            try:
+                assert [c for c in isolation() if not c["ok"]] == \
+                    [{"check": "inbox_no_raw_elf", "ok": False, "unreadable": True}], (locked.name, isolation())
+                _require_isolation()
+            finally:
+                os.chmod(locked, 0o700)
+        (INBOX / "private.zip").unlink()
+        os.chmod(CACHE / ("0" * 64) / "mem.dat", 0)
+        _iso_cache = (0.0, [])
+        try:
+            _require_isolation()
+            raise AssertionError("work went on with a stored file that could not be checked")
+        except ToolError as e:
+            assert "nothing_runnable_at_rest" in str(e), e
+        os.chmod(CACHE / ("0" * 64) / "mem.dat", 0o600)
+        _iso_cache = (0.0, [])
 
         assert _clip("see evil.example.org now", 12) == "see " and _clip("short", 12) == "short"
 
         # A made-up sample: whatever window a read asks for, it never cuts a string or a line of code.
         host, key = b"cnc.example.test", 0x54
-        mem = b"\x01\x02" + host + b"\x00" + bytes(c ^ key for c in host) + bytes([key, 0]) + b"z" * 3000
+        enc = lambda s: bytes(c ^ key for c in s)  # noqa: E731
+        table = b"\x00".join(enc(s + b"\0") for s in (host, b"/proc/", b"/exe", b"/fd", b"/maps")) + b"\x00"
+        long = 0x1000 + 19 + len(table)                 # where a run of 3000 printable bytes starts
+        mem = b"\x01\x02" + host + b"\x00" + table + b"z" * 3000 + b"\x00" + enc(b"far.example.test\0") + b"\x00"
+        # three blocks, each starting where the one before stops: "evil." and "duckdns.org" are one string
+        joined = (b"\x00evil.", b"duckdns.org\x00", b"next.example\x00")
         code = "void FUN_00001276(void)\n{\n" + "  a = 1;\n" * 5 + "  b = " + "9" * 7000 + ";\n}\n"
         made = CACHE / ("1" * 64)
         made.mkdir()
         (made / "meta.json").write_text("{}")
-        (made / "mem.dat").write_bytes(_seal(mem))
+        (made / "mem.dat").write_bytes(_seal(mem + b"".join(joined)))
         (made / "dump.json").write_text(json.dumps({
             "arch": "demo", "data_refs": {},
             "strings": [{"addr": 0x1002, "value": ("a " + "host.example." * 40)[:400]}],
-            "blocks": [{"name": "m", "start": 0x1000, "size": len(mem), "off": 0, "w": False, "x": False}],
+            "blocks": [{"name": "m", "start": 0x1000, "size": len(mem), "off": 0, "w": False, "x": False},
+                       {"name": "a", "start": 0x9000, "size": 6, "off": len(mem), "w": False, "x": False},
+                       {"name": "b", "start": 0x9006, "size": 12, "off": len(mem) + 6, "w": False, "x": False},
+                       {"name": "c", "start": 0x9012, "size": 13, "off": len(mem) + 18, "w": False, "x": False}],
             "functions": [{"addr": 0x2000, "name": "f", "size": 4, "thunk": False, "callers": [], "callees": [],
                            "c": code}]}))
         at = {"sha256": "1" * 64}
         assert t_read_bytes({**at, "addr": "0x1006", "length": 4}, quiet)["strings"] == [host.decode()]
+        assert t_read_bytes({**at, "addr": hex(long + 1500), "length": 8}, quiet)["strings"] == []    # too long to follow
+        assert [t_read_bytes({**at, "addr": a, "length": 4}, quiet)["strings"] for a in ("0x9001", "0x9006", "0x9012")] \
+            == [[], [], ["next.example"]], "a string that runs from one block into the next was given in part"
+        # A decoding is evidence with the key the extractor found, here the letter T, and near the table it found.
         decoded = t_try_decode({**at, "addr": hex(0x1000 + 19 + 4), "length": 4, "key": "54"}, quiet)
-        assert decoded["decoded_strings"] == [host.decode()] and not decoded["key_confirmed"], decoded
-        far = hex(0x1000 + len(mem) - 2000)                                     # inside a string too long to follow
-        assert t_read_bytes({**at, "addr": far, "length": 8}, quiet)["strings"] == []
+        assert decoded["decoded_strings"] == [host.decode()] and decoded["key_confirmed"], decoded
+        assert "not_evidence" not in decoded and "'T'" in decoded["note"], decoded
+        assert not t_try_decode({**at, "addr": hex(0x1000 + 19 + 4), "length": 4, "key": "55"}, quiet)["key_confirmed"]
+        far = t_try_decode({**at, "addr": hex(long + 3001), "length": 4, "key": "54"}, quiet)
+        assert far["decoded_strings"] == ["far.example.test"] and far["key_confirmed"] and far["not_evidence"], far
         assert t_strings(at, quiet)["strings"][0]["value"] == "a ", "a string cut at 400 characters keeps no half word"
         first = t_decompile({**at, "addr": "0x2000", "offset": 12}, quiet)          # 12 is inside the function's name
         assert first["code"].startswith("void FUN_00001276") and first["code"].endswith("a = 1;\n"), first["code"][-40:]
@@ -740,7 +819,12 @@ def demo() -> None:
         if fixture:
             with zipfile.ZipFile(INBOX / "ok.zip", "w") as z:
                 z.write(fixture, "sample")
-            meta = t_ingest({"name": "ok.zip"}, quiet)
+            try:        # asked for by hash, the archive must hold that sample; anything else is not kept
+                t_ingest({"name": "ok.zip", "sha256": "0" * 64}, quiet)
+                raise AssertionError("an archive that holds another file than the one asked for was accepted")
+            except ToolError:
+                assert not list(CACHE.glob("*/sample.dat"))
+            meta = t_ingest({"name": "ok.zip", "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest().upper()}, quiet)
             stored = (CACHE / meta["sha256"] / "sample.dat").read_bytes()
             assert stored.startswith(_SEALED) and len(_unseal(stored)) == meta["unpacked_size"], meta
             with tarfile.open(INBOX / "tar.zip", "w") as z:                # 7-Zip must not fall back to other formats

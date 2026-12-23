@@ -198,7 +198,7 @@ zh: {
   dg_running: "執行中", dg_info: "{0} {1} 位元，{2} 個函式", dg_cfg: "金鑰 {0}，{1} 筆設定", dg_cfg_creds: "，{0} 個帳密字串", dg_cfg_plain: "字串沒有加密，沒有表可解", dg_cfg_none: "找不到加密的設定表",
   dg_net: "{0} 個明文位址，{1} 個寫死的 IP", dg_funcs: "列出 {0} 個，共 {1} 個函式", dg_decomp: "函式 {0}，{1} 位元組", dg_part: "，只顯示前段", dg_strings: "{0} 個字串符合", dg_xrefs: "{0} 個函式引用它", dg_search: "{0} 行符合",
   dg_read: "讀了 {0} 位元組", dg_decode: "可讀比例 {0}%，解出 {1} 個字串", dg_rule_bad: "規則無法編譯", dg_rule_slow: "規則沒有在時限內掃完", dg_rule_ok: "命中樣本，{0} 個乾淨檔案沒有誤判", dg_rule_hit: "命中樣本", dg_rule_miss: "沒有命中樣本", dg_rule_fp: "，誤判 {0} 個",
-  dg_verify_ok: "自動驗證第 {0} 次：{1} 項全部通過", dg_verify_bad: "自動驗證第 {0} 次：退回 {1} 項，共 {2} 項", abort: "分析中止：{0}",
+  dg_verify_ok: "自動驗證第 {0} 次：{1} 項全部通過", dg_verify_bad: "自動驗證第 {0} 次：退回 {1} 項，共 {2} 項", abort: "分析中止：{0}", not_evidence: "不列入依據",
   ev_running: "工具執行中。", k_function: "函式", k_size: "大小", k_callers: "被誰呼叫", k_callees: "呼叫了", k_key: "金鑰", k_ratio: "可讀比例", h_decoded: "解出的字串", h_bytes: "解碼後的位元組",
   k_result: "結果", k_reason: "說明", k_seen: "看到的字串", k_algo: "演算法", k_tablefn: "填表的函式", k_credfn: "登記帳密的函式", k_note: "備註", plaintext: "字串沒有加密", notfound: "找不到",
   h_entries: "解出的設定", h_creds: "帳號與密碼字串", h_others: "其他解得出來的片段", others_note: "多半是巧合", count: "共 {0} 筆",
@@ -216,7 +216,7 @@ zh: {
   sha_ph: "貼上 MalwareBazaar 的 SHA256", sha_ph_nokey: "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY", download: "下載並分析", bad_sha: "SHA256 是 64 個十六進位字元。",
   h_runs: "過去的分析", runs_hint: "點一列重播", speed1: "原速", speed4: "4 倍速", speed16: "16 倍速", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
   h_samples: "隔離區裡的樣本", samples_hint: "點一列開始分析", th_cpu: "處理器", th_packer: "加殼", th_bytes: "位元組分佈", no_sample: "還沒選樣本", th_decomp: "反編譯", done: "已完成", notyet: "尚未反編譯", upx_fixed_short: "UPX，header 被改過", empty_inbox: "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。",
-  no_rows: "沒有結果。", note_keychar: "金鑰是字元 {0}，存放時會變成 0。含這個字元的設定如果沒有程式碼參照標出起點，可能被截短", report_lang: "報告語言", h_isolation: "分析容器的隔離檢查", iso_fail: "沒有通過", steps_took: "{0} 步，{1}", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：分析容器忙碌中",
+  no_rows: "沒有結果。", note_keychar: "金鑰是字元 {0}，存放時會變成 0。含這個字元的設定如果沒有程式碼參照標出起點，可能被截短", note_keychar_decode: "金鑰是字元 {0}，存放時會變成 0，而存放的 0 在這裡會被當成字串結尾，所以含這個字元的字串會分成幾段顯示", report_lang: "報告語言", h_isolation: "分析容器的隔離檢查", iso_fail: "沒有通過", iso_unreadable: "有檔案讀不到，無法檢查", steps_took: "{0} 步，{1}", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：目前拿不到分析容器的結果",
   iso_no_network: "沒有網路", iso_not_root: "非 root", iso_no_capabilities: "沒有特權能力", iso_no_new_privileges: "不能提權", iso_readonly_root: "根檔案系統唯讀", iso_work_noexec: "工作目錄不能執行檔案", iso_nothing_runnable_at_rest: "硬碟上沒有可執行的樣本", iso_inbox_no_raw_elf: "隔離區沒有未加密的 ELF 檔（僅提醒）",
   err_backend: "連不上 Perseus 後端：{0}", err_start: "無法開始：{0}", err_replay: "無法重播：{0}",
 },
@@ -235,7 +235,7 @@ en: {
   dg_running: "running", dg_info: "{0} {1}-bit, {2} functions", dg_cfg: "key {0}, {1} entries", dg_cfg_creds: ", {0} credential strings", dg_cfg_plain: "strings are not encrypted, there is no table to decode", dg_cfg_none: "no encrypted config table found",
   dg_net: "{0} plaintext addresses, {1} hard-coded IPs", dg_funcs: "{0} of {1} functions", dg_decomp: "function {0}, {1} bytes", dg_part: ", first part shown", dg_strings: "{0} strings match", dg_xrefs: "referenced by {0} functions", dg_search: "{0} lines match",
   dg_read: "read {0} bytes", dg_decode: "{0}% readable, {1} strings decoded", dg_rule_bad: "rule does not compile", dg_rule_slow: "the rule did not finish scanning within the time limit", dg_rule_ok: "matches the sample, no false positives in {0} clean files", dg_rule_hit: "matches the sample", dg_rule_miss: "does not match the sample", dg_rule_fp: ", {0} false positives",
-  dg_verify_ok: "Verification, attempt {0}: all {1} checks passed", dg_verify_bad: "Verification, attempt {0}: {1} of {2} checks rejected", abort: "Analysis stopped: {0}",
+  dg_verify_ok: "Verification, attempt {0}: all {1} checks passed", dg_verify_bad: "Verification, attempt {0}: {1} of {2} checks rejected", abort: "Analysis stopped: {0}", not_evidence: "not counted as evidence",
   ev_running: "The tool is running.", k_function: "Function", k_size: "Size", k_callers: "Called by", k_callees: "Calls", k_key: "Key", k_ratio: "Readable", h_decoded: "Decoded strings", h_bytes: "Decoded bytes",
   k_result: "Result", k_reason: "Detail", k_seen: "Strings seen", k_algo: "Algorithm", k_tablefn: "Function that fills the table", k_credfn: "Functions that register credentials", k_note: "Note", plaintext: "strings are not encrypted", notfound: "not found",
   h_entries: "Decoded config", h_creds: "User names and passwords", h_others: "Other fragments that decode", others_note: "mostly chance", count: "{0} entries",
@@ -253,7 +253,7 @@ en: {
   sha_ph: "Paste a SHA256 from MalwareBazaar", sha_ph_nokey: "Set ABUSE_CH_AUTH_KEY in .env to download by SHA256", download: "Download and analyse", bad_sha: "A SHA256 is 64 hexadecimal characters.",
   h_runs: "Past analyses", runs_hint: "click a row to replay", speed1: "real time", speed4: "4x", speed16: "16x", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
   h_samples: "Samples in quarantine", samples_hint: "click a row to analyse", th_cpu: "CPU", th_packer: "Packer", th_bytes: "Byte map", no_sample: "No sample selected", th_decomp: "Decompiled", done: "done", notyet: "not decompiled yet", upx_fixed_short: "UPX, tampered header", empty_inbox: "Quarantine is empty. Paste a SHA256 to download a sample, or build the test fixtures as the README describes.",
-  no_rows: "No results.", note_keychar: "The key is the character {0}, which is stored as a zero byte. An entry containing it can be cut short where no code reference marks its start", report_lang: "Report language", h_isolation: "Isolation of the analysis container", iso_fail: "failing", steps_took: "{0} steps, {1}", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: the analysis container is busy",
+  no_rows: "No results.", note_keychar: "The key is the character {0}, which is stored as a zero byte. An entry containing it can be cut short where no code reference marks its start", note_keychar_decode: "The key is the character {0}, which is stored as a zero byte, and a stored zero ends a string here. A string containing that character is shown in pieces", report_lang: "Report language", h_isolation: "Isolation of the analysis container", iso_fail: "failing", iso_unreadable: "not checked, a file could not be read", steps_took: "{0} steps, {1}", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: no result from the analysis container",
   iso_no_network: "no network", iso_not_root: "not root", iso_no_capabilities: "no capabilities", iso_no_new_privileges: "cannot gain privileges", iso_readonly_root: "read-only root", iso_work_noexec: "work directory is noexec", iso_nothing_runnable_at_rest: "no runnable sample on disk", iso_inbox_no_raw_elf: "no unencrypted ELF in quarantine (warning only)",
   err_backend: "Cannot reach the Perseus backend: {0}", err_start: "Cannot start: {0}", err_replay: "Cannot replay: {0}",
 } };
@@ -396,9 +396,11 @@ function addItem(item, time) {
   if (S.follow) { select(i); li.scrollIntoView({ block: "nearest" }); }
   return item;
 }
+// A result the report may not cite: the worker marked it not_evidence, or it is a decoding with a key other than the sample's own.
+const unusable = (r) => !!r.not_evidence || r.key_confirmed === false;
 function digest(it) {
   if (!it.done) return ["", t("dg_running")];
-  const r = it.json;
+  const r = it.json, aside = r && unusable(r) ? (lang === "zh" ? "，" : ", ") + t("not_evidence") : "";
   if (!it.ok) return ["bad", String(it.text || "").replace(/^ERROR:\s*/, "").slice(0, 140)];
   if (!r) return ["", String(it.text || "").slice(0, 90)];
   switch (it.name) {
@@ -406,12 +408,12 @@ function digest(it) {
     case "extract_config": return r.found ? ["", t("dg_cfg", r.key, r.entries.length) + (r.credential_strings ? t("dg_cfg_creds", r.credential_strings.length) : "")] : ["bad", t(r.plaintext ? "dg_cfg_plain" : "dg_cfg_none")];
     case "network_indicators": return ["", t("dg_net", r.plaintext_strings.length, r.ipv4_constants_in_code.length)];
     case "list_functions": return ["", t("dg_funcs", r.functions.length, r.total)];
-    case "decompile": return ["", t("dg_decomp", r.function, r.size) + (r.truncated ? t("dg_part") : "")];
+    case "decompile": return ["", t("dg_decomp", r.function, r.size) + (r.truncated ? t("dg_part") : "") + aside];
     case "strings": return ["", t("dg_strings", r.total)];
     case "xrefs": return ["", t("dg_xrefs", (r.referenced_by_functions || []).length + (r.called_by || []).length)];
     case "search_code": return ["", t("dg_search", r.matches.length)];
     case "read_bytes": return ["", t("dg_read", r.length)];
-    case "try_decode": return ["", t("dg_decode", Math.round(r.printable_ratio * 100), r.decoded_strings.length)];
+    case "try_decode": return ["", t("dg_decode", Math.round(r.printable_ratio * 100), r.decoded_strings.length) + aside];
     case "check_rule": return !r.compiles ? ["bad", t("dg_rule_bad")] : r.timed_out ? ["bad", t("dg_rule_slow")] : r.matches_sample && !r.false_positives.length ? ["good", t("dg_rule_ok", r.clean_files_checked)] : ["bad", t(r.matches_sample ? "dg_rule_hit" : "dg_rule_miss") + t("dg_rule_fp", r.false_positives.length)];
     default: return ["", ""];
   }
@@ -480,10 +482,11 @@ function renderEvidence() {
   } else if (!it.done) { ev.append(el("p", "empty", t("ev_running")));
   } else if (!it.ok || !r) { ev.append(el("div", "raw", it.text || ""));
   } else if (it.name === "decompile") {
-    ev.append(kv([[t("k_function"), r.function], [t("k_size"), t("n_bytes", r.size)], [t("k_callers"), list(r.callers)], [t("k_callees"), list(r.callees)]]), codeBlock(r.code, C_TOKEN));
+    ev.append(kv([[t("k_function"), r.function], [t("k_size"), t("n_bytes", r.size)], [t("k_callers"), list(r.callers)], [t("k_callees"), list(r.callees)], [t("k_note"), unusable(r) ? t("not_evidence") : null]]), codeBlock(r.code, C_TOKEN));
   } else if (it.name === "read_bytes") { ev.append(hexBlock(r.hexdump));
   } else if (it.name === "try_decode") {
-    ev.append(kv([[t("k_key"), r.key], [t("k_ratio"), Math.round(r.printable_ratio * 100) + "%"]]));
+    const notes = [unusable(r) ? t("not_evidence") : "", r.note ? t("note_keychar_decode", String.fromCharCode(parseInt(r.key, 16))) : ""].filter(Boolean);
+    ev.append(kv([[t("k_key"), r.key], [t("k_ratio"), Math.round(r.printable_ratio * 100) + "%"], [t("k_note"), notes.join(lang === "zh" ? "。" : ". ")]]));
     if (r.decoded_strings.length) ev.append(h3(t("h_decoded")), table(["#", t("th_text")], r.decoded_strings.map((s, i) => tr(null, ["r", String(i + 1)], ["m", s]))));
     ev.append(h3(t("h_bytes")), hexBlock(r.hexdump));
   } else if (it.name === "extract_config") {
@@ -656,7 +659,7 @@ function renderHome(s) {
   }
   // right pane: what "verified" means, and whether the analysis container is confined as it should be
   renderReport();
-  if (iso) $("rep").append(h3(t("h_isolation")), table([t("th_check"), t("th_result")], iso.map((c) => tr(null, [null, t("iso_" + c.check)], [c.ok ? "yes" : "no", t(c.ok ? "pass" : "iso_fail")]))));
+  if (iso) $("rep").append(h3(t("h_isolation")), table([t("th_check"), t("th_result")], iso.map((c) => tr(null, [null, t("iso_" + c.check)], [c.ok ? "yes" : "no", t(c.ok ? "pass" : c.unreadable ? "iso_unreadable" : "iso_fail")]))));
   ev.append(h3(t("h_samples"), t("count", s.samples.length) + sep + t("samples_hint")));
   ev.append(s.samples.length ? table([t("th_sample"), t("th_bytes"), t("th_cpu"), t("th_packer"), t("th_size")], s.samples.map((x) => {
     const row = tr("act", ["m nw", short(x.name, 14, 8)], [null, ""], ["d nw", x.machine ? cpu(x) : ""], ["d", x.packer == null ? "" : packer(x.packer, true)], ["r nw", x.size ? x.size.toLocaleString() : ""]);

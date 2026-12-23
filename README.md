@@ -43,22 +43,28 @@ the sample.
 
 Only the sample's own content counts, and it is picked out of each result field by field: decoded
 table entries, strings, decompiled code, the strings a byte read touches, and what the sample's own
-key decodes. Whatever a tool adds itself does not count: field names, counts, offsets, error
-messages, a rule's verdict. Those can be made to repeat what the model sent.
+key decodes at its config table. Whatever a tool adds itself does not count: field names, counts,
+offsets, error messages, a rule's verdict. Those can be made to repeat what the model sent.
 
 Where a piece of content starts and stops is never the model's choice either. A byte read or a
 decoding returns every string it touches from its first byte to its last, whatever range was asked
 for, and decompiled code comes in whole lines. Read from the middle of `evil.example.org`, the
-tool still shows `evil.example.org`, so `example.org` cannot be cut out of it. A decoding counts
-only with the key the deterministic extractor found for the sample: a key the model picks can turn
-stored bytes into text the sample does not hold, so any other decoding is shown to the model and
-kept out of the evidence.
+tool still shows `evil.example.org`, so `example.org` cannot be cut out of it. A string that cannot
+be given whole is left out instead of cut: one that runs on for more than 1024 bytes past the range
+read, or from one memory block into the next.
 
-A value must match as a whole word, so part of a host name does not pass for the host. An address
-must be a bare IPv4 address or host name, and a port must come from the config table or from
-decompiled code. An IPv4 address written into the summary or another free-text field, which
-includes the name of an attack method and the text of the YARA rule, is checked like any other. A
-report with nothing that can be checked is rejected instead of counting as verified.
+A decoding counts only with the key the deterministic extractor found for the sample, and only for
+bytes within 2048 bytes of a table entry or credential string that the extractor listed. A key the
+model picks can turn stored bytes into text the sample does not hold, and so can the right key
+applied to code or other data, where short strings turn up by chance. Any other decoding is shown
+to the model and kept out of the evidence.
+
+A value must match as a whole word, so part of a host name does not pass for the host. It must
+also lie within one piece of content: two values that tools showed apart do not add up to a longer
+one. An address must be a bare IPv4 address or host name, and a port must come from the config
+table or from decompiled code. An IPv4 address written into the summary or another free-text
+field, which includes the name of an attack method and the text of the YARA rule, is checked like
+any other. A report with nothing that can be checked is rejected instead of counting as verified.
 
 The names and keywords the decompiler writes into its C, such as `FUN_00401276`, `local_18` or
 `undefined4`, are part of the decompiled code and pass as strings too. They are no finding about
@@ -107,9 +113,9 @@ sees text only                       socket     decoding, YARA; holds the sample
 | `skills/mirai/` | Analysis playbook and stock-Mirai reference |
 | `tests/fixture/` | Generator for benign test binaries that mimic Mirai's config layout |
 
-Each run is recorded in `runs/<id>/events.jsonl`. The viewer tails it live and can replay it
-later. Events carry data and codes instead of display text, so a run can be shown in either
-language.
+Each run is recorded in `runs/<id>/events.jsonl`, one JSON object per line. The viewer tails it
+live and can replay it later. Events carry data and codes instead of display text, so a run can be
+shown in either language.
 
 ## Requirements
 
@@ -158,7 +164,7 @@ Settings live in `.env`, which git ignores.
 | `PERSEUS_API_KEY` | Key or token for that endpoint, if it needs one |
 | `PERSEUS_MODEL` | Model name as the endpoint lists it |
 | `ABUSE_CH_AUTH_KEY` | Optional. Free key from <https://auth.abuse.ch/>, needed to download samples by SHA256 |
-| `PERSEUS_MAX_STEPS` | Maximum model turns per run. Default 30 |
+| `PERSEUS_MAX_STEPS` | Maximum model turns per run. Default 30. A run also ends once it has made three times as many tool calls |
 | `PERSEUS_CONTEXT_CHARS` | Conversation size, in characters, before old tool output is trimmed. Default 60000. The tool definitions and the playbook come on top of it, so the default needs a context length of about 32k tokens. Lower it for a smaller context |
 | `PERSEUS_MAX_TOKENS` | Output limit per turn. Unset uses the endpoint's default |
 | `PERSEUS_TEMPERATURE` | Default 0.2 |
@@ -233,7 +239,7 @@ All of them are read-only.
 | `decompile` | Decompiled C of one function |
 | `strings`, `xrefs` | Strings and cross-references |
 | `read_bytes` | Hexdump at an address, and the strings those bytes are part of |
-| `try_decode` | XOR-decoding of a byte range with a key of 1 to 4 bytes that the model proposes. Evidence only with the key `extract_config` found |
+| `try_decode` | XOR-decoding of a byte range with a key of 1 to 4 bytes that the model proposes. Evidence only with the key `extract_config` found, and only near the table it found |
 | `check_rule` | Result of compiling a YARA rule and matching it against the sample and clean binaries, within a time limit |
 | `submit_report` | Verification result for the structured report |
 
@@ -260,17 +266,20 @@ Put your own samples into the inbox as a zip protected with the password `infect
 which MalwareBazaar delivers them. The worker also accepts a raw ELF file, because the test
 fixtures arrive that way, but a raw sample in the inbox is a runnable file on a volume that the
 networked app container mounts too, and the masking above does not cover it. The isolation checks
-report such a file, unless its name starts with `fixture-`. That check is a warning: it does not
-stop work.
+report such a file, unless its name starts with `fixture-`. A file there that the worker cannot
+read fails the same check, since it could not be looked at, and the start page says which of the
+two it is. That check is a warning: it does not stop work.
 
 On the networked side, the downloader stores the encrypted archive exactly as received and never
-opens it. The model has read-only tools and its output is never executed. The viewer listens on
-`127.0.0.1` only, rejects requests with a foreign `Host` header and API requests that a browser
-marks as coming from another site, and renders everything derived from a sample as text.
+opens it. For a sample asked for by SHA256, intake in the worker then checks that the archive
+holds the file with that hash, and refuses it otherwise. The model has read-only tools and its
+output is never executed. The viewer listens on `127.0.0.1` only, rejects requests with a foreign
+`Host` header and API requests that a browser marks as coming from another site, and renders
+everything derived from a sample as text.
 
-The images are built from base images pinned by digest. The Python packages are pinned to exact
-versions, without hashes, and the two font packages to exact versions with install scripts
-switched off.
+The images are built from base images pinned by digest, the one that builds the test fixtures
+included. The Python packages are pinned to exact versions, without hashes, and the two font
+packages to exact versions with install scripts switched off.
 
 What this does not cover:
 
@@ -282,6 +291,7 @@ What this does not cover:
   you configure. Use a self-hosted model for samples that must not leave your network.
 - A reproducible worker image. The packages it installs with apt (Ghidra, UPX, 7-Zip, YARA) are
   not pinned: they are whatever Kali's rolling repository holds on the day that layer is built.
+  The compilers in the fixture image are not pinned either.
 
 ## Status and limitations
 
@@ -299,7 +309,13 @@ Known limits:
 
 - Only single-byte XOR tables are decoded automatically. Variants using multi-byte keys, RC4 or
   ChaCha20 are reported with the observed algorithm and left undecoded. Strings the model decodes
-  itself, with any key other than the one the extractor found, are not accepted in a report.
+  itself, with any key other than the one the extractor found or from bytes away from the table it
+  found, are not accepted in a report.
+- When the XOR key is itself a printable character (stock Mirai's 0x22 is the double quote), that
+  character is stored as a zero byte, and a zero byte also ends a string. A decoded string that
+  contains the character can therefore come out in pieces, and a piece then passes for a value of
+  its own. The extractor avoids this where a code reference marks the start of an entry, and its
+  result carries a note. `try_decode` always splits there and says so in its result.
 - Only ELF samples and only UPX are handled. A sample larger than 50 MB, or one that unpacks to
   more than 200 MB, is refused.
 - A YARA rule has two minutes in all to scan the sample and the clean binaries. One that does not
@@ -312,7 +328,9 @@ Known limits:
   `203.0.113[.]7` or with spaces in it is not recognised. A host name the model writes into the
   summary is not checked either.
 - The STIX export carries the SHA-256 only, and no MD5 or SHA-1.
-- Results depend on the model. The playbook budgets about 12 tool calls per run.
+- Results depend on the model. The playbook budgets about 12 tool calls per run. A run that makes
+  three times as many tool calls as it has turns, 90 by default, is ended there and shows what the
+  extractor found.
 
 ## Responsible use
 

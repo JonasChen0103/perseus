@@ -167,7 +167,8 @@ def _address(addr: str) -> bool:
 def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
     """Returns {"ok", "checks", "report"}; "report" is the cleaned report the checks refer to."""
     report, misshapen = clean(report)
-    text = "\n".join([*evidence.get("strings", ()), *(_ESCAPE.sub(" ", c) for c in evidence.get("code", ()))])
+    pieces = [*evidence.get("strings", ()), *(_ESCAPE.sub(" ", c) for c in evidence.get("code", ()))]
+    text = "\n".join(pieces)
     checks: list[dict] = []
 
     def add(kind: str, value, ok: bool, why: str = "", **extra) -> None:
@@ -195,7 +196,9 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
 
     for kind, key in (("credential", "credential_strings"), ("string", "notable_strings")):
         for s in report[key]:
-            add(kind, s, _seen(s, text), "not_seen")
+            # The pieces of evidence are joined by line breaks, so a string with one in it could
+            # run from the end of one piece into the start of the next. It must lie within one.
+            add(kind, s, any(_seen(s, p) for p in pieces) if "\n" in s else _seen(s, text), "not_seen")
 
     cited = [m["function"] for m in report["attack_methods"] if m["function"]]
     if cited:
@@ -276,12 +279,16 @@ def demo() -> None:
     # a piece of a real value is not the value
     assert why({"c2": [{"address": "example.test"}]}) == ["address_not_seen"]
     assert why({"credential_strings": ["roo", "root"]}) == ["not_seen", ""]
+    # nor are two values that tools showed apart one value; a string may hold a line break of its own
+    assert why({"credential_strings": ["cnc.example.test\nroot", "Host:\r\n10.20.30.40"]}) == ["not_seen", ""]
     for junk in ("a", "1", "cnc", "http://cnc.example.test/"):
         assert why({"c2": [{"address": junk}]}) == ["bad_address"], junk
     # four numbers with dots are not always an address, even when the sample holds exactly that text
     odd = {"strings": ["999.999.999.999", "\uff11.\uff12.\uff13.\uff14"], "code": [], "ports": []}
     for junk in odd["strings"]:
         assert [c["why"] for c in verify({"c2": [{"address": junk}]}, odd, sha)["checks"]] == ["bad_address"], junk
+    # nor is it one in free text when its digits are those of another script: that leaves no check behind
+    assert why({"summary": "C2: \uff11.\uff12.\uff13.\uff14", "credential_strings": ["root"]}) == [""]
 
     # the end of a sentence and an escape in a C string literal are not part of the word next to them
     edges = {"strings": ["connecting to 10.20.30.40.", "resolve cnc.example.test."],

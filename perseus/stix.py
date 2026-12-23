@@ -122,5 +122,4 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
 
 if __name__ == "__main__":
     run = sys.argv[1]
-    lines = (pipeline.RUNS / run / "events.jsonl").read_text(encoding="utf-8").splitlines()
-    print(json.dumps(bundle([json.loads(x) for x in lines], run), ensure_ascii=False, indent=1))
+    print(json.dumps(bundle(pipeline.read_events(run), run), ensure_ascii=False, indent=1))

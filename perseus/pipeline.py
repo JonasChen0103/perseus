@@ -18,6 +18,10 @@ from . import agent, client, fetch, llm
 
 RUNS = Path(os.environ.get("PERSEUS_RUNS", "/runs"))
 _SHA = re.compile(r"[0-9a-fA-F]{64}")
+# JSON lets these three stand unescaped inside a string, and str.splitlines() and other line-based
+# tools take each of them for a line break. They are written escaped, so that an event is one line
+# to any reader.
+_BREAKS = {ord(c): f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"}
 
 
 class EventLog:
@@ -36,9 +40,24 @@ class EventLog:
             self.n += 1
             # errors="replace": a model can emit half of a surrogate pair, which UTF-8 cannot hold
             with open(self.path, "a", encoding="utf-8", errors="replace") as f:
-                f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+                f.write(json.dumps(ev, ensure_ascii=False).translate(_BREAKS) + "\n")
         if self.echo:
             self.echo(ev)
+
+
+def read_events(run_id: str, since: int = 0) -> list[dict]:
+    """The events of a run from index `since`, up to a line that is still being written.
+
+    A line ends at "\\n" and nowhere else. Logs written before emit() escaped U+2028, U+2029 and
+    U+0085 hold them as they are, and split at one of those a line does not parse: the run would
+    stop there for the viewer and never show as finished."""
+    out = []
+    for line in (RUNS / run_id / "events.jsonl").read_text(encoding="utf-8").split("\n")[since:]:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            break
+    return out
 
 
 def new_run_id() -> str:
@@ -64,14 +83,15 @@ def run(run_id: str, source: str, value: str, lang: str = "zh", echo=None) -> st
         emit({"type": "meta", "model": cfg["model"], "endpoint": cfg["host"], "source": source,
               "sample": value, "lang": lang})
 
-        name = value
+        wanted = {"name": value}
         if source == "sha256":
             stage("fetch", "running")
-            name = fetch.download(value)
+            # Nothing on this side opens the archive. Intake is told which sample it has to hold.
+            wanted = {"name": fetch.download(value), "sha256": value}
             stage("fetch", "done")
 
         stage("intake", "running")
-        meta = client.call("ingest", {"name": name}, on_progress=progress("intake"))
+        meta = client.call("ingest", wanted, on_progress=progress("intake"))
         emit({**meta, "type": "sample"})
         stage("intake", "done")
         sha = meta["sha256"]
