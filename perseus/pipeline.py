@@ -40,11 +40,16 @@ def to_json(obj, **options) -> str:
     """obj as JSON that every parser reads. Left to itself Python writes NaN and the infinities as
     bare words, which JSON does not have, and a browser then refuses the whole document. Whatever
     goes into an event log or out to the viewer is written here, and such a number leaves as null,
-    wherever it came from: the model, its endpoint, the worker, a log from before this was so."""
+    wherever it came from: the model, its endpoint, the worker, a log from before this was so.
+
+    The text can also always be sent as UTF-8. Half of a surrogate pair cannot, and a string may
+    hold one: a model can send it, and a file name on Linux that is not UTF-8 reads as such. It
+    leaves as a question mark, as it does in the event log."""
     try:
-        return json.dumps(obj, ensure_ascii=False, allow_nan=False, **options)
+        text = json.dumps(obj, ensure_ascii=False, allow_nan=False, **options)
     except ValueError:
-        return json.dumps(_finite(obj), ensure_ascii=False, allow_nan=False, **options)
+        text = json.dumps(_finite(obj), ensure_ascii=False, allow_nan=False, **options)
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 class EventLog:

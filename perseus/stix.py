@@ -37,8 +37,8 @@ def _observable(kind: str, **props) -> dict:
 
 def bundle(events: list[dict], run_id: str) -> dict | None:
     """The run as a STIX 2.1 bundle, or None if it has no report."""
-    sample = next((e for e in events if e["type"] == "sample"), None)
-    final = next((e for e in events if e["type"] == "report"), None)
+    sample = next((e for e in events if e.get("type") == "sample"), None)
+    final = next((e for e in events if e.get("type") == "report"), None)
     if not sample or not final:
         return None
     report = final["report"]
@@ -122,4 +122,4 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
 
 if __name__ == "__main__":
     run = sys.argv[1]
-    print(json.dumps(bundle(pipeline.read_events(run), run), ensure_ascii=False, indent=1))
+    print(pipeline.to_json(bundle(pipeline.read_events(run), run), indent=1))

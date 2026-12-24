@@ -18,9 +18,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -180,9 +182,11 @@ def model_failures(name: str, sha: str) -> None:
             msg["tool_calls"][0]["function"]["arguments"] = "[" * 100000
             return msg, "", stats
         if turn == 2:       # numbers that JSON cannot hold: Python reads 1e999 as infinity, and NaN as it stands
+            odd = ('{"limit": 1e999}', '{"offset": [{"n": NaN}]}',
+                   '{"addr": {"toString": 1}}')     # and an object that a page cannot turn into text as it is
             msg = _call("strings")
             msg["tool_calls"] = [{**msg["tool_calls"][0], "function": {"name": "strings", "arguments": arguments}}
-                                 for arguments in ('{"limit": 1e999}', '{"offset": [{"n": NaN}]}')]
+                                 for arguments in odd]
             return msg, "", stats
         # three characters that JSON leaves as they are and that some readers take for a line break
         return {"role": "assistant", "content": "done\u2028\u2029\x85"}, "", stats
@@ -192,11 +196,17 @@ def model_failures(name: str, sha: str) -> None:
         msg["tool_calls"] *= 2 * agent.MAX_CALLS        # in one turn, twice the calls a whole run may make
         return msg, "", stats
 
+    def served(path: str) -> tuple[bytes, bytes]:
+        wire = _Wire(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n\r\n".encode())
+        web.Handler(wire, ("127.0.0.1", 0), None)
+        head, _, body = wire.sent.getvalue().partition(b"\r\n\r\n")
+        return head.split()[1], body
+
     assert agent.MAX_CALLS == 3 * agent.MAX_STEPS, "the README gives the limit as three times the turns"
     runs, pipeline.RUNS = pipeline.RUNS, Path(tempfile.mkdtemp())      # these runs are not worth keeping
     download, recent = fetch.download, fetch.recent
     try:
-        for chat, reason, calls in ((down, "error", 0), (broken, "error", 0), (garbled, "no_report", 4),
+        for chat, reason, calls in ((down, "error", 0), (broken, "error", 0), (garbled, "no_report", 5),
                                     (flood, "no_report", agent.MAX_CALLS)):
             llm.chat = chat
             events: list[dict] = []
@@ -208,22 +218,31 @@ def model_failures(name: str, sha: str) -> None:
             assert [e["config"]["found"] for e in events if e["type"] == "fallback"] == [True], (chat.__name__, errors)
             assert len(errors) == (reason == "error") and not any("internal error" in e for e in errors), errors
             assert sum(e["type"] == "tool_call" for e in events) == calls, (chat.__name__, calls)
+            # an argument that is a list or an object is in the event as text, for the viewer to show as it is
+            shown = [v for e in events if e["type"] == "tool_call" for v in e["args"].values()]
+            assert all(v is None or isinstance(v, (str, int, float)) for v in shown), (chat.__name__, shown)
+            assert ('{"toString": 1}' in shown) == (chat is garbled), shown
             # splitlines() breaks at more than "\n": the log must be one event to a line for such a reader too
             logged = (pipeline.RUNS / run_id / "events.jsonl").read_text(encoding="utf-8").splitlines()
             assert [json.loads(line)["type"] for line in logged] == [e["type"] for e in events]
             json.dumps(events, allow_nan=False)     # ValueError if an event holds a number that JSON cannot
         # Should such a number reach an event all the same (an endpoint's token counts, a log from
-        # before the call above was refused), it is written, and sent to the viewer, as null.
+        # before the call above was refused), it is written, and sent to the viewer, as null. Half of
+        # a surrogate pair, which UTF-8 cannot hold, is sent as a question mark and stops nothing.
         log = pipeline.EventLog("nan")
         log.emit({"type": "say", "tok_s": float("nan"), "seen": [float("inf")]})
         assert json.loads(log.path.read_text(encoding="utf-8"), parse_constant=_bare_word)["seen"] == [None]
-        log.path.write_text('{"type": "sample", "sha256": "%s", "size": 1e999}\n{"type": "report", "report": {}, '
-                            '"verification": {"checks": []}, "t": -Infinity}\n' % sha, encoding="utf-8")
+        log.path.write_text('{"type": "sample", "sha256": "%s", "size": 1e999}\n{"type": "report", "report": '
+                            '{"credential_strings": ["\\udcff"]}, "verification": {"checks": [{"kind": "credential", '
+                            '"value": "\\udcff", "ok": true}]}, "t": -Infinity}\n' % sha, encoding="utf-8")
         for path in ("/api/events?run=nan", "/api/stix?run=nan"):
-            wire = _Wire(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n\r\n".encode())
-            web.Handler(wire, ("127.0.0.1", 0), None)
-            head, _, body = wire.sent.getvalue().partition(b"\r\n\r\n")
-            assert head.split()[1] == b"200" and json.loads(body, parse_constant=_bare_word), path
+            code, body = served(path)
+            assert code == b"200" and b"?" in body and json.loads(body, parse_constant=_bare_word), path
+        # the export from the command line is written the same way
+        cli = subprocess.run([sys.executable, "-m", "perseus.stix", "nan"], capture_output=True,
+                             env={**os.environ, "PERSEUS_RUNS": str(pipeline.RUNS)})
+        assert cli.returncode == 0, cli.stderr[-300:]
+        assert json.loads(cli.stdout, parse_constant=_bare_word)["type"] == "bundle"
 
         # A log written before those characters were escaped holds them as they are, and still loads
         # whole. A write that was cut short costs its own line and no more, also when it ends inside
@@ -235,6 +254,12 @@ def model_failures(name: str, sha: str) -> None:
         for junk in ("123", "[" * 100000):
             (pipeline.RUNS / "old" / "events.jsonl").write_text('{"type": "meta"}\n%s\n{"type": "done"}\n' % junk)
             assert [e["type"] for e in web._events("old")] == ["meta"], junk[:9]
+        # A log that somebody edited can lack any field of an event. The list of runs still loads
+        # with it in, and a report that is not one gives no export.
+        edited = '{"i": 0}\n{"type": "sample"}\n{"type": "report"}\n{"type": "done"}\n'
+        (pipeline.RUNS / "old" / "events.jsonl").write_text(edited)
+        assert [(r["status"], r["steps"], r["seconds"]) for r in web._runs() if r["id"] == "old"] == [("failed", 0, 0)]
+        assert stix.bundle([{"i": 0}], "old") is None and served("/api/stix?run=old")[0] == b"404"
 
         # Asked for by SHA256, the archive that arrives must hold that sample. Here whatever is asked
         # for, the fixture arrives: under another hash it is refused at intake, under its own it goes on.
@@ -266,12 +291,13 @@ def full_queue() -> None:
             server.bind(client.SOCK)
             server.listen(0)                    # room for one caller
             first.connect(client.SOCK)
-            began = time.monotonic()
+            began, worked = time.monotonic(), time.process_time()
             try:
                 client.call("x", timeout=0.3)
                 raise AssertionError("a call got through a full queue")
             except client.WorkerError as e:     # what the start page takes for "busy"
                 assert isinstance(e.__cause__, BlockingIOError) and time.monotonic() - began >= 0.3, repr(e.__cause__)
+            assert time.process_time() - worked < 0.1, "a call waiting for a place in the queue kept a processor busy"
 
             def serve() -> None:
                 time.sleep(0.3)
@@ -319,6 +345,15 @@ def outside_requests() -> None:
         assert get(api, host=host)[0] == 403, host
     head = get("/")[1]
     assert "Python" not in head and "base-uri 'none'" in head and "form-action 'none'" in head, head
+    # A file name on Linux is any bytes. One in the inbox that is not UTF-8 does not cost the start
+    # page its answer.
+    inbox, web.INBOX = web.INBOX, Path(tempfile.mkdtemp())
+    try:
+        open(os.path.join(os.fsencode(web.INBOX), b"\xff\xfe.zip"), "wb").close()
+        assert get("/api/state")[0] == 200
+    finally:
+        shutil.rmtree(web.INBOX)
+        web.INBOX = inbox
 
     # The isolation checks on the start page: the worker's last answer while it is busy, and no
     # answer at all once it fails, which is not the same as passing.
@@ -343,7 +378,9 @@ def outside_requests() -> None:
         long = json.dumps({"query_status": "x" * 100000}).encode()
         rows = json.dumps({"query_status": "ok", "data": [
             1, {"file_type": "elf"}, {"file_type": "elf", "sha256_hash": 5},
-            {"file_type": "elf", "sha256_hash": "0" * 64, "first_seen": 5}]}).encode()     # a date is expected there
+            {"file_type": "elf", "sha256_hash": "| `x` |\n|", "first_seen": "2026"},     # no hash: it breaks a table
+            {"file_type": "elf", "sha256_hash": "0" * 64, "first_seen": 5},              # a date is expected there
+            {"file_type": "elf", "sha256_hash": "A" * 64}]}).encode()                    # and may be missing
         for body in (b"[1]", b'"x"', b"null", b"\xff", b"[" * 100000, long):
             fetch._post = lambda fields, body=body: body
             for ask in (lambda: fetch.download("0" * 64), fetch.recent):
@@ -354,7 +391,19 @@ def outside_requests() -> None:
                     assert len(str(e)) < 400, len(str(e))
         for body in (b'{"query_status": "ok", "data": "x"}', b'{"query_status": "ok"}', rows):
             fetch._post = lambda fields, body=body: body
-            assert [(s["sha256"], s["first_seen"]) for s in fetch.recent()] == [("0" * 64, "5")] * (body is rows), body[:60]
+            found = [(s["sha256"], s["first_seen"]) for s in fetch.recent()]
+            assert found == [("0" * 64, "5"), ("A" * 64, "")] * (body is rows), body[:60]
+        # A download that was cut short leaves <hash>.zip.part behind, read-only. The next one starts over.
+        inbox, fetch.INBOX = fetch.INBOX, Path(tempfile.mkdtemp())
+        try:
+            part = fetch.INBOX / ("0" * 64 + ".zip.part")
+            part.write_bytes(b"PK")
+            part.chmod(0o444)
+            fetch._post = lambda fields: b"PK\x03\x04 whole"
+            assert (fetch.INBOX / fetch.download("0" * 64)).read_bytes() == b"PK\x03\x04 whole" and not part.exists()
+        finally:
+            shutil.rmtree(fetch.INBOX)
+            fetch.INBOX = inbox
     finally:
         fetch._post = post
 

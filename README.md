@@ -267,11 +267,12 @@ Put your own samples into the inbox as a zip protected with the password `infect
 which MalwareBazaar delivers them. The worker also accepts a raw ELF file, because the test
 fixtures arrive that way, but a raw sample in the inbox is a runnable file on a volume that the
 networked app container mounts too, and the masking above does not cover it. The isolation checks
-report such a file, also in a folder of the inbox or behind a link there, unless its name starts
-with `fixture-`. A file or folder there that the worker cannot read fails the same check, since it
-could not be looked at, and the start page says which of the two it is. That check is a warning:
-it does not stop work. The check on the worker's own store of samples does stop work, and what
-cannot be read there counts like a failure.
+report such a file, also in a folder of the inbox or behind a link to it there, unless its name
+starts with `fixture-`. A file or folder there that the worker cannot read fails the same check,
+since it could not be looked at. So does a link to a folder: the check does not follow it, and
+what lies behind it counts as not looked at. The start page says which of the two it is. That
+check is a warning: it does not stop work. The check on the worker's own store of samples does
+stop work, and what cannot be looked at there counts like a failure.
 
 On the networked side, the downloader stores the encrypted archive exactly as received and never
 opens it. For a sample asked for by SHA256, intake in the worker then checks that the archive

@@ -63,6 +63,7 @@ def download(sha256: str) -> str:
     if not body.startswith(b"PK"):
         raise FetchError(f"MalwareBazaar: {str(_reply(body).get('query_status', 'unknown error'))[:200]}")
     tmp = INBOX / (name + ".part")
+    tmp.unlink(missing_ok=True)     # left behind, read-only, by a download that was cut short
     tmp.write_bytes(body)
     os.chmod(tmp, 0o444)
     tmp.rename(INBOX / name)
@@ -76,8 +77,10 @@ def recent(signature: str = "Mirai", limit: int = 30) -> list[dict]:
     if data.get("query_status") != "ok":
         raise FetchError(f"MalwareBazaar: {str(data.get('query_status'))[:200]}: {str(data.get('data', ''))[:160]}")
     rows = data.get("data")
-    # first_seen is shown as text; a reply may hold any JSON value there
+    # first_seen is shown as text; a reply may hold any JSON value there. A row whose hash is not
+    # one is left out: it cannot be downloaded, and it would be written into the census table as it is.
     return [{"sha256": d["sha256_hash"], "first_seen": str(d.get("first_seen") or ""), "size": d.get("file_size"),
              "signature": d.get("signature"), "tags": d.get("tags") or []}
             for d in (rows if isinstance(rows, list) else [])
-            if isinstance(d, dict) and d.get("file_type") == "elf" and isinstance(d.get("sha256_hash"), str)][:limit]
+            if isinstance(d, dict) and d.get("file_type") == "elf" and isinstance(d.get("sha256_hash"), str)
+            and _SHA.fullmatch(d["sha256_hash"].lower())][:limit]

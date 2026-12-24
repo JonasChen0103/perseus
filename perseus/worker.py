@@ -77,6 +77,28 @@ def _unseal(stored: bytes) -> bytes:
     return (stored[len(_SEALED):] if stored.startswith(_SEALED) else stored).translate(_MASK)
 
 
+def _store(path: Path, data: bytes) -> None:
+    """A file of the cache, written whole or not at all: under another name first, then moved into
+    place. A write that is cut short leaves only that other name behind, and the next one starts it
+    over. Written straight to its place, half a file would stay there and be taken for a whole one."""
+    part = path.with_name(path.name + ".part")
+    with open(part, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(part, path)
+
+
+def _meta_of(d: Path) -> dict | None:
+    """What intake noted about the sample stored in d, or None if it did not get that far. A note
+    that does not read as one was cut short before notes were written whole: it counts as not there."""
+    try:
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
 def _clip(text: str, n: int) -> str:
     """text cut to n characters. The cut moves back to the end of a word, because a word cut in two
     reads as a different, complete value: half a host name, a shorter number."""
@@ -132,9 +154,15 @@ def isolation() -> list[dict]:
                         else:
                             dirs.append(e.path)
                     elif stat.S_ISREG(mode) and not (exempt and e.name.startswith(exempt)):
-                        with open(e.path, "rb") as f:
-                            if f.read(4) == b"\x7fELF":
+                        # Opened without waiting, and asked what it is once more when it is open.
+                        # Between the look above and this one the name can have gone to a pipe, and
+                        # opened the plain way, a pipe that nobody writes to is waited on for good.
+                        fd = os.open(e.path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+                        try:
+                            if stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd, 4) == b"\x7fELF":
                                 return False
+                        finally:
+                            os.close(fd)
                 except FileNotFoundError:       # a link that leads nowhere
                     pass
                 except OSError:
@@ -363,18 +391,21 @@ def t_ingest(a: dict, emit) -> dict:
         named = _HASH_ZIP.fullmatch(name.lower())
         for wanted in (str(a.get("sha256") or "").strip().lower(), named.group(1) if named else ""):
             if wanted and wanted != sha:
+                # Only an archive whose own name is wrong has to go. One named rightly and asked for
+                # under another hash is as it should be.
                 advice = (" The archive stays in the inbox under that name and is not deleted for you. Before that "
                           f"hash can be downloaded again, remove it: docker compose exec app rm -f /inbox/{name}")
                 raise ToolError(f"{name} does not hold the sample that was asked for: the file in it has SHA256 "
-                                f"{sha}. It was not analysed." + (advice if named else ""))
+                                f"{sha}. It was not analysed." + (advice if named and named.group(1) != sha else ""))
         out = CACHE / sha
-        if (out / "meta.json").exists():
-            return json.loads((out / "meta.json").read_text(encoding="utf-8"))
+        meta = _meta_of(out)
+        if meta is not None:
+            return meta
 
         emit({"code": "identify"})
         res = intake.unpack(raw, tmp)
         out.mkdir(exist_ok=True)
-        (out / "sample.dat").write_bytes(_seal(res["path"].read_bytes()))
+        _store(out / "sample.dat", _seal(res["path"].read_bytes()))     # also over one left read-only by an earlier try
         os.chmod(out / "sample.dat", 0o400)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)      # the clear copy never outlives the call
@@ -383,7 +414,7 @@ def t_ingest(a: dict, emit) -> dict:
             "packer": res["packer"], "entropy": res["entropy"],
             "machine": elf["machine"], "bits": elf["bits"], "endian": elf["endian"],
             "elf_type": elf["type"], "static": elf["static"], "section_headers": elf["section_headers"]}
-    (out / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    _store(out / "meta.json", json.dumps(meta).encode())        # last: with it, intake of this sample is done
     return meta
 
 
@@ -391,7 +422,7 @@ def t_analyze(a: dict, emit) -> dict:
     _require_isolation()
     sha = _sha(a)
     d = CACHE / sha
-    if not (d / "meta.json").exists():
+    if _meta_of(d) is None:
         raise ToolError("ingest the sample first")
     cached = (d / "dump.json").exists()
     t0 = time.time()
@@ -431,8 +462,8 @@ def t_analyze(a: dict, emit) -> dict:
             if not (outd / "dump.json").exists():
                 tail = log_path.read_text(errors="replace")[-1500:]
                 raise ToolError(f"Ghidra could not analyse the sample:\n{tail}")
-            (d / "mem.dat").write_bytes(_seal((outd / "mem.bin").read_bytes()))
-            shutil.move(str(outd / "dump.json"), str(d / "dump.json"))
+            _store(d / "mem.dat", _seal((outd / "mem.bin").read_bytes()))
+            _store(d / "dump.json", (outd / "dump.json").read_bytes())      # last: with it, the analysis is done
         finally:                                    # the clear copy and Ghidra's files, however it ended
             for p in (clear, proj, outd, tmp):
                 shutil.rmtree(p, ignore_errors=True)
@@ -683,11 +714,13 @@ def t_inventory(a: dict, emit) -> dict:
     """What is already known about the samples that have been through intake."""
     out = []
     for path in sorted(CACHE.glob("*/meta.json")):
-        m = json.loads(path.read_text(encoding="utf-8"))
+        m = _meta_of(path.parent)
+        if m is None:                                # cut short; it does not hide the other samples
+            continue
         mem = path.parent / "mem.dat"
         if "thumb" not in m and mem.exists():        # samples analysed before fingerprints existed
             m["thumb"] = _cells(_unseal(mem.read_bytes()), THUMB_CELLS)
-            path.write_text(json.dumps(m), encoding="utf-8")
+            _store(path, json.dumps(m).encode())
         out.append({k: m.get(k) for k in ("name", "sha256", "machine", "bits", "endian", "packer", "size", "thumb")}
                    | {"analysed": (path.parent / "dump.json").exists()})
     return {"samples": out}
@@ -753,7 +786,8 @@ def main() -> None:
 def demo() -> None:
     """Self-check of what only this side can test; run it inside the worker container:
     python3 -m perseus.worker demo. It works in a temporary directory under /work, not in /cache."""
-    global INBOX, CACHE, WORK, RULE_BUDGET_S, GHIDRA_TIMEOUT_S, _iso_cache, _ROOT_PROBE
+    global INBOX, CACHE, WORK, SOCK, RULE_BUDGET_S, GHIDRA_TIMEOUT_S, _iso_cache, _ROOT_PROBE
+    import contextlib
     import io
     import socket
     import tarfile
@@ -834,6 +868,76 @@ def demo() -> None:
                 os.chmod(locked, 0o700)
         _iso_cache = (0.0, [])
         assert all(c["ok"] for c in isolation()), isolation()
+        # In the cache nothing is exempt and no folder is too deep: a raw ELF named like a fixture
+        # stops work, and so does one three folders down. In the inbox the exemption is for a file
+        # by its own name, not for what lies in a folder named like one.
+        (CACHE / "a" / "b" / "c").mkdir(parents=True)
+        for hidden in (CACHE / "fixture-x", CACHE / "a" / "b" / "c" / "x.bin"):
+            hidden.write_bytes(b"\x7fELF" + bytes(60))
+            _iso_cache = (0.0, [])
+            try:
+                _require_isolation()
+                raise AssertionError(f"work went on with a raw ELF in the cache at {hidden.relative_to(CACHE)}")
+            except ToolError as e:
+                assert "nothing_runnable_at_rest" in str(e), e
+            hidden.unlink()
+        shutil.rmtree(CACHE / "a")
+        (INBOX / "fixture-dir").mkdir()
+        (INBOX / "fixture-dir" / "x.bin").write_bytes(b"\x7fELF" + bytes(60))
+        _iso_cache = (0.0, [])
+        assert [c for c in isolation() if not c["ok"]] == [{"check": "inbox_no_raw_elf", "ok": False}], isolation()
+        shutil.rmtree(INBOX / "fixture-dir")
+
+        # A pipe and a socket are no files, and neither is opened: nobody writes to this pipe, and
+        # opening it the plain way would wait for good. Nor does the scan wait when a file turns
+        # into a pipe between its look at the name and its opening it, which is staged here, once
+        # with nobody at the other end and once with somebody there who writes nothing. Both are
+        # passed over as the pipes they are.
+        def late(*_):
+            raise AssertionError("the isolation scan waited on a pipe")
+
+        looked, held = os.stat, []
+
+        def turning(path, *args, **kwargs):
+            found, name = looked(path, *args, **kwargs), os.path.basename(str(path))
+            if name in ("turns", "turns-held") and stat.S_ISREG(found.st_mode):
+                os.unlink(path)
+                os.mkfifo(path)
+                if name == "turns-held":
+                    held.append(os.open(path, os.O_RDWR | os.O_NONBLOCK))
+            return found
+
+        os.mkfifo(INBOX / "pipe")
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(INBOX / "sock"))
+        for name in ("turns", "turns-held"):
+            (INBOX / name).write_bytes(b"PK")
+        signal.signal(signal.SIGALRM, late)
+        signal.alarm(10)
+        try:
+            _iso_cache = (0.0, [])
+            assert all(c["ok"] for c in isolation()), isolation()
+            os.stat = turning
+            _iso_cache = (0.0, [])
+            assert all(c["ok"] for c in isolation()), isolation()
+            assert held and stat.S_ISFIFO(looked(INBOX / "turns").st_mode), "the files did not turn into pipes"
+        finally:
+            os.stat = looked
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, signal.SIG_DFL)
+            for fd in held:
+                os.close(fd)
+        for name in ("pipe", "sock", "turns", "turns-held"):
+            (INBOX / name).unlink()
+        # The answer is kept for 30 seconds and no longer: what appears is seen once they have passed.
+        _iso_cache = (0.0, [])
+        assert all(c["ok"] for c in isolation()), isolation()
+        (CACHE / "new.bin").write_bytes(b"\x7fELF" + bytes(60))
+        assert all(c["ok"] for c in isolation()), "the answer was not kept"
+        _iso_cache = (_iso_cache[0] - 31, _iso_cache[1])
+        assert [c["check"] for c in isolation() if not c["ok"]] == ["nothing_runnable_at_rest"], isolation()
+        (CACHE / "new.bin").unlink()
+        _iso_cache = (0.0, [])
 
         assert _clip("see evil.example.org now", 12) == "see " and _clip("short", 12) == "short"
         for parse in (lambda v: _int({"n": v}, "n", 1, 0, 9), _addr):       # no number: the caller's mistake, not ours
@@ -844,22 +948,34 @@ def demo() -> None:
                 except ToolError:
                     pass
 
-        # Callers wait in the server's queue while it is busy, more of them than a few. One that has
-        # gone away by the time it is answered ends its own connection, quietly, and nothing else.
-        with Server(str(root / "sock"), Handler) as srv:
-            waiting = [socket.socket(socket.AF_UNIX) for _ in range(20)]
-            for s in waiting:
+        # Callers wait in the server's queue while it is busy, more of them than a few. The server
+        # tried is the one main() starts: main() itself is run, with this in place of serving.
+        def crowd(srv) -> None:
+            for s in [socket.socket(socket.AF_UNIX) for _ in range(20)]:
                 s.settimeout(1)
                 s.connect(srv.server_address)       # BlockingIOError when the queue is full
                 s.close()
 
-        class Gone(io.BytesIO):
-            def write(self, data):
-                raise BrokenPipeError
+        sock, SOCK = SOCK, str(root / "sock")
+        serve, socketserver.BaseServer.serve_forever = socketserver.BaseServer.serve_forever, crowd
+        mask = os.umask(0o077)                      # main() sets it; here it is put back afterwards
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                main()
+        finally:
+            os.umask(mask)
+            socketserver.BaseServer.serve_forever, SOCK = serve, sock
 
-        handler = Handler.__new__(Handler)
-        handler.rfile, handler.wfile = io.BytesIO(b'{"tool": "isolation"}\n'), Gone()
-        handler.handle()
+        # One that has gone away by the time it is answered ends its own connection, quietly, and
+        # nothing else, whichever way the system reports that it is gone.
+        for gone in (BrokenPipeError, ConnectionResetError):
+            class Gone(io.BytesIO):
+                def write(self, data, gone=gone):
+                    raise gone
+
+            handler = Handler.__new__(Handler)
+            handler.rfile, handler.wfile = io.BytesIO(b'{"tool": "isolation"}\n'), Gone()
+            handler.handle()
 
         # A made-up sample: whatever window a read asks for, it never cuts a string or a line of code.
         host, key = b"cnc.example.test", 0x54
@@ -930,6 +1046,23 @@ def demo() -> None:
             meta = t_ingest({"name": "ok.zip", "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest().upper()}, quiet)
             stored = (CACHE / meta["sha256"] / "sample.dat").read_bytes()
             assert stored.startswith(_SEALED) and len(_unseal(stored)) == meta["unpacked_size"], meta
+            # Intake that was cut short is done over by the next one, whatever it left: the sample
+            # stored, read-only, and nothing noted about it yet, or the note begun and not ended.
+            # Until then the sample is not listed, and the others still are.
+            note = CACHE / meta["sha256"] / "meta.json"
+            for left in (None, "", '{"sha256": "'):
+                if left is None:
+                    note.unlink()
+                else:
+                    note.write_text(left)
+                assert [s["sha256"] for s in t_inventory({}, quiet)["samples"]] == [None], left   # the made-up one
+                try:
+                    t_analyze({"sha256": meta["sha256"]}, quiet)
+                    raise AssertionError("a sample whose intake was cut short was analysed")
+                except ToolError as e:
+                    assert "ingest" in str(e), e
+                assert t_ingest({"name": "ok.zip"}, quiet) == meta and json.loads(note.read_text()) == meta, left
+            assert {s["sha256"] for s in t_inventory({}, quiet)["samples"]} == {None, meta["sha256"]}
             # An archive named after a hash is held to its name as well, in whichever case it is
             # written and whatever hash comes with the request. Refused, it stays where it is.
             right, wrong = meta["sha256"], "A" * 64 + ".zip"
@@ -942,6 +1075,11 @@ def demo() -> None:
                     assert f"rm -f /inbox/{wrong}" in str(e) and (INBOX / wrong).exists(), e
             os.rename(INBOX / wrong, INBOX / f"{right}.zip")
             assert t_ingest({"name": f"{right}.zip"}, quiet)["sha256"] == right
+            try:        # named rightly and asked for under another hash: refused, with no advice to remove it
+                t_ingest({"name": f"{right}.zip", "sha256": "0" * 64}, quiet)
+                raise AssertionError("an archive that holds another file than the one asked for was accepted")
+            except ToolError as e:
+                assert "asked for" in str(e) and "rm -f" not in str(e), e
             with tarfile.open(INBOX / "tar.zip", "w") as z:                # 7-Zip must not fall back to other formats
                 z.add(fixture, "sample")
             try:
@@ -1014,14 +1152,21 @@ def demo() -> None:
             except BrokenPipeError:
                 assert all(at_work), "Ghidra was not at work when its caller went away"
                 killed = "Ghidra stopped when its caller went away"
+                # Looked at in here, while the failed call is still held on to: a child that it killed
+                # and did not wait for shows only until then.
                 nothing_left()
-                GHIDRA_TIMEOUT_S = 20
-                try:
-                    t_analyze({"sha256": sha}, quiet)
-                    killed += "; it finished within the limit, kill not tested"
-                except ToolError as e:
-                    assert "timed out" in str(e), e
-                    killed += ", and killed at the limit"
+            # The time limit is tried whatever became of the first try: had Ghidra finished there,
+            # its result is put away, so that it is started again here.
+            for name in ("dump.json", "mem.dat"):
+                (CACHE / sha / name).unlink(missing_ok=True)
+            GHIDRA_TIMEOUT_S = 20
+            try:
+                t_analyze({"sha256": sha}, quiet)
+                killed += "; it finished within its time limit, killing it there not tested"
+            except ToolError as e:
+                assert "timed out" in str(e), e
+                killed += "; killed at its time limit"
+                nothing_left()
             nothing_left()
         print(f"worker ok ({killed})")
     finally:

@@ -44,14 +44,16 @@ def _runs() -> list[dict]:
         evs = _events(d.name)
         if not evs:
             continue
-        meta = next((e for e in evs if e["type"] == "meta"), {})
-        sample = next((e for e in evs if e["type"] == "sample"), {})
-        done = evs[-1] if evs[-1]["type"] == "done" else None
+        # Nothing is taken for granted about an event beyond its being an object: a log that somebody
+        # edited can lack any field, and one such log must not cost the start page its list of runs.
+        meta = next((e for e in evs if e.get("type") == "meta"), {})
+        sample = next((e for e in evs if e.get("type") == "sample"), {})
+        done = evs[-1] if evs[-1].get("type") == "done" else None
         runs.append({"id": d.name, "sample": sample.get("name") or meta.get("sample", ""),
                      "sha256": sample.get("sha256", ""), "model": meta.get("model", ""),
                      "lang": meta.get("lang", "zh"),
-                     "status": done["status"] if done else "running",
-                     "steps": sum(e["type"] == "tool_call" for e in evs), "seconds": evs[-1]["t"]})
+                     "status": done.get("status", "failed") if done else "running",
+                     "steps": sum(e.get("type") == "tool_call" for e in evs), "seconds": evs[-1].get("t", 0)})
     return runs
 
 
@@ -184,7 +186,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"events": _events(q.get("run", [""])[0], since)})
         elif url.path == "/api/stix":
             run_id = parse_qs(url.query).get("run", [""])[0]
-            doc = stix.bundle(_events(run_id), run_id) if _RUN_ID.fullmatch(run_id) else None
+            try:
+                doc = stix.bundle(_events(run_id), run_id) if _RUN_ID.fullmatch(run_id) else None
+            except (KeyError, TypeError, AttributeError):   # not a report as a run writes it: the log was edited
+                doc = None
             if doc is None:
                 self._json({"error": "that run has no report"}, 404)
             else:

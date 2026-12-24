@@ -216,7 +216,7 @@ zh: {
   sha_ph: "貼上 MalwareBazaar 的 SHA256", sha_ph_nokey: "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY", download: "下載並分析", bad_sha: "SHA256 是 64 個十六進位字元。",
   h_runs: "過去的分析", runs_hint: "點一列重播", speed1: "原速", speed4: "4 倍速", speed16: "16 倍速", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
   h_samples: "隔離區裡的樣本", samples_hint: "點一列開始分析", th_cpu: "處理器", th_packer: "加殼", th_bytes: "位元組分佈", no_sample: "還沒選樣本", th_decomp: "反編譯", done: "已完成", notyet: "尚未反編譯", upx_fixed_short: "UPX，header 被改過", empty_inbox: "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。",
-  no_rows: "沒有結果。", note_keychar: "金鑰是字元 {0}，存放時會變成 0。含這個字元的設定如果沒有程式碼參照標出起點，可能被截短", note_keychar_decode: "金鑰是字元 {0}，存放時會變成 0，而存放的 0 在這裡會被當成字串結尾，所以含這個字元的字串會分成幾段顯示", report_lang: "報告語言", h_isolation: "分析容器的隔離檢查", iso_fail: "沒有通過", iso_unreadable: "有檔案讀不到，無法檢查", steps_took: "{0} 步，{1}", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：目前拿不到分析容器的結果",
+  no_rows: "沒有結果。", note_keychar: "金鑰是字元 {0}，存放時會變成 0。含這個字元的設定如果沒有程式碼參照標出起點，可能被截短", note_keychar_decode: "金鑰是字元 {0}，存放時會變成 0，而存放的 0 在這裡會被當成字串結尾，所以含這個字元的字串會分成幾段顯示", report_lang: "報告語言", h_isolation: "分析容器的隔離檢查", iso_fail: "沒有通過", iso_unreadable: "有檔案或目錄沒辦法檢查", steps_took: "{0} 步，{1}", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：目前拿不到分析容器的結果",
   iso_no_network: "沒有網路", iso_not_root: "非 root", iso_no_capabilities: "沒有特權能力", iso_no_new_privileges: "不能提權", iso_readonly_root: "根檔案系統唯讀", iso_work_noexec: "工作目錄不能執行檔案", iso_nothing_runnable_at_rest: "硬碟上沒有可執行的樣本", iso_inbox_no_raw_elf: "隔離區沒有未加密的 ELF 檔（僅提醒）",
   err_backend: "連不上 Perseus 後端：{0}", err_start: "無法開始：{0}", err_replay: "無法重播：{0}",
 },
@@ -253,31 +253,37 @@ en: {
   sha_ph: "Paste a SHA256 from MalwareBazaar", sha_ph_nokey: "Set ABUSE_CH_AUTH_KEY in .env to download by SHA256", download: "Download and analyse", bad_sha: "A SHA256 is 64 hexadecimal characters.",
   h_runs: "Past analyses", runs_hint: "click a row to replay", speed1: "real time", speed4: "4x", speed16: "16x", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
   h_samples: "Samples in quarantine", samples_hint: "click a row to analyse", th_cpu: "CPU", th_packer: "Packer", th_bytes: "Byte map", no_sample: "No sample selected", th_decomp: "Decompiled", done: "done", notyet: "not decompiled yet", upx_fixed_short: "UPX, tampered header", empty_inbox: "Quarantine is empty. Paste a SHA256 to download a sample, or build the test fixtures as the README describes.",
-  no_rows: "No results.", note_keychar: "The key is the character {0}, which is stored as a zero byte. An entry containing it can be cut short where no code reference marks its start", note_keychar_decode: "The key is the character {0}, which is stored as a zero byte, and a stored zero ends a string here. A string containing that character is shown in pieces", report_lang: "Report language", h_isolation: "Isolation of the analysis container", iso_fail: "failing", iso_unreadable: "not checked, a file could not be read", steps_took: "{0} steps, {1}", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: no result from the analysis container",
+  no_rows: "No results.", note_keychar: "The key is the character {0}, which is stored as a zero byte. An entry containing it can be cut short where no code reference marks its start", note_keychar_decode: "The key is the character {0}, which is stored as a zero byte, and a stored zero ends a string here. A string containing that character is shown in pieces", report_lang: "Report language", h_isolation: "Isolation of the analysis container", iso_fail: "failing", iso_unreadable: "a file or folder could not be checked", steps_took: "{0} steps, {1}", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: no result from the analysis container",
   iso_no_network: "no network", iso_not_root: "not root", iso_no_capabilities: "no capabilities", iso_no_new_privileges: "cannot gain privileges", iso_readonly_root: "read-only root", iso_work_noexec: "work directory is noexec", iso_nothing_runnable_at_rest: "no runnable sample on disk", iso_inbox_no_raw_elf: "no unencrypted ELF in quarantine (warning only)",
   err_backend: "Cannot reach the Perseus backend: {0}", err_start: "Cannot start: {0}", err_replay: "Cannot replay: {0}",
 } };
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
 let lang = store("perseus.lang") || ((navigator.language || "zh").toLowerCase().startsWith("zh") ? "zh" : "en");
 let reportLang = store("perseus.report");        // null until picked: then it follows the interface language
-const t = (k, ...a) => { let s = L[lang][k] ?? L.zh[k] ?? k; a.forEach((v, i) => { s = s.split("{" + i + "}").join(String(v)); }); return s; };
+// What an event or the backend holds is not always what the code below expects: a model chooses its
+// tool arguments, and a log can be old or edited by hand. These take any value and never throw.
+// String() does throw, on an object with a key of its own named toString whose value is no function.
+const str = (v) => { if (typeof v === "string") return v; try { return JSON.stringify(v) ?? String(v); } catch (e) { return "?"; } };
+const txt = (v) => v == null ? "" : str(v), num = (v) => Number.isFinite(v) ? v : 0, arr = (v) => Array.isArray(v) ? v : [];
+const objs = (v) => arr(v).filter((x) => x && typeof x === "object");     // a list of records, without what is none
+const t = (k, ...a) => { let s = L[lang][k] ?? L.zh[k] ?? k; a.forEach((v, i) => { s = s.split("{" + i + "}").join(str(v)); }); return s; };
 
 const $ = (id) => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = str(text); return e; };
 const tr = (cls, ...cells) => { const r = el("tr", cls); for (const [c, text] of cells) r.append(el("td", c, text)); return r; };
 const table = (heads, rows) => { if (!rows.length) return el("p", "empty", t("no_rows")); const tb = el("table"), h = el("tr"); for (const x of heads) h.append(el("th", null, x)); tb.append(h, ...rows); return tb; };
 const h3 = (text, note) => { const h = el("h3", null, text); if (note) h.append(el("small", null, note)); return h; };
-const kv = (pairs) => { const d = el("dl", "kv"); for (const [k, v] of pairs) if (v != null && v !== "") d.append(el("dt", null, k), el("dd", null, String(v))); return d; };
-const mmss = (s) => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
-const short = (s, a = 12, b = 8) => s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s;
+const kv = (pairs) => { const d = el("dl", "kv"); for (const [k, v] of pairs) if (v != null && v !== "") d.append(el("dt", null, k), el("dd", null, v)); return d; };
+const mmss = (s) => { s = Math.max(0, Math.floor(num(s))); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const short = (s, a = 12, b = 8) => { s = txt(s); return s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s; };
 const dots = (...parts) => { const d = el("div"); parts.filter(Boolean).forEach((p, i) => { if (i) d.append(el("i", "dot", "•")); d.append(p); }); return d; };
-const cpu = (x) => x.machine + " " + x.bits + (x.endian === "big" ? " BE" : " LE");
-const packer = (p, brief) => p === "none" ? t("packer_none") : p.startsWith("UPX (") ? t(brief ? "upx_fixed_short" : "packer_upx_fixed") : p === "UPX" ? (brief ? "UPX" : t("packer_upx")) : (brief ? p : t("packer_other", p));
+const cpu = (x) => str(x.machine) + " " + str(x.bits) + (x.endian === "big" ? " BE" : " LE");
+const packer = (p, brief) => { p = txt(p); return p === "none" ? t("packer_none") : p.startsWith("UPX (") ? t(brief ? "upx_fixed_short" : "packer_upx_fixed") : p === "UPX" ? (brief ? "UPX" : t("packer_upx")) : (brief || !p ? p : t("packer_other", p)); };
 // Runs recorded before the events became language-neutral carry Chinese labels; map them over.
 const OLD_KIND = { "C2": "c2", "回報位址": "scan_receiver", "誘餌位址": "decoy", "帳密字串": "credential", "字串": "string", "函式位址": "function", "偵測規則": "rule" };
-const checkKind = (c) => OLD_KIND[c.kind] || c.kind, kindText = (c) => L[lang]["ck_" + checkKind(c)] || c.kind, whyText = (c) => (L[lang]["why_" + c.why] || c.why || "") + (c.detail ? " " + c.detail : "");
+const checkKind = (c) => { const k = str(c.kind); return Object.hasOwn(OLD_KIND, k) ? OLD_KIND[k] : k; }, kindText = (c) => L[lang]["ck_" + checkKind(c)] || c.kind, whyText = (c) => txt(L[lang]["why_" + str(c.why)] || c.why) + (c.detail ? " " + str(c.detail) : "");
 
-const S = { run: null, preview: null, events: [], items: [], sel: -1, follow: true, map: null, table: null, live: false, sample: null, functions: null, stage: {}, status: ["status_idle", ""], replaying: false, report: null, fallback: null };
+const S = { run: null, preview: null, events: [], items: [], sel: -1, follow: true, map: null, table: null, live: false, sample: null, functions: null, stage: Object.create(null), status: ["status_idle", ""], replaying: false, report: null, fallback: null };
 let token = 0, clockBase = null, clockTimer = null, following = null, showingRun = false, homeState = null, homeSig = "", rate = 4;
 
 /* ---------- byte map ---------- */
@@ -291,7 +297,7 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 const BYTE = [css("--read"), css("--low"), css("--addr")], BRIGHT = css("--head"), BODY = css("--body"), SUB = css("--sub"), DIM = css("--dim"), LINE = css("--line"), GROUND = css("--bg");
 const MONO = "11px " + css("--mono");
 function drawCells(g, cells, x0, y0, w, h) {    // one stacked bar per slice; zero bytes leave the ground showing
-  const n = cells.length / 4, bw = w / n;
+  cells = txt(cells); const n = cells.length / 4, bw = w / n;
   for (let i = 0; i < n; i++) {
     let y = y0 + h;
     for (let k = 0; k < 3; k++) {
@@ -358,11 +364,11 @@ function paintTop() {
   const f = $("facts"); f.replaceChildren();
   if (S.sample) {
     const s = S.sample; $("plate-name").textContent = short(s.name, 16, 10); $("plate-name").className = "name";
-    f.append(dots(cpu(s), s.packer.startsWith("UPX (") ? t("upx_fixed_hdr") : packer(s.packer)),
-      dots(t("n_bytes", s.unpacked_size.toLocaleString()), S.functions != null ? t("n_functions", S.functions) : null));
+    f.append(dots(cpu(s), txt(s.packer).startsWith("UPX (") ? t("upx_fixed_hdr") : packer(s.packer)),
+      dots(t("n_bytes", num(s.unpacked_size).toLocaleString()), S.functions != null ? t("n_functions", S.functions) : null));
   } else if (S.preview) {
     const x = S.preview; $("plate-name").textContent = short(x.name, 16, 10); $("plate-name").className = "name";
-    if (x.machine) f.append(dots(cpu(x), packer(x.packer, true)), dots(t("n_bytes", (x.size || 0).toLocaleString())));
+    if (x.machine) f.append(dots(cpu(x), packer(x.packer, true)), dots(t("n_bytes", num(x.size).toLocaleString())));
   } else { $("plate-name").textContent = t("no_sample"); $("plate-name").className = "name none"; }
   $("trace-title").textContent = t(showingRun ? "title_trace" : "h_runs"); if (showingRun) $("rate").hidden = true;
   const st = $("status"); st.textContent = (S.replaying && S.live ? t("replay") + " " : "") + t(S.status[0]); st.className = S.status[1];
@@ -374,8 +380,8 @@ function setStatus(key, cls) { S.status = [key, cls || ""]; paintTop(); }
 function stageDetail(id) {
   const st = S.stage[id]; if (!st) return "";
   if (st.text) return st.text;                                    // a run recorded in the old format
-  if (st.progress && st.status === "running") return st.progress.code ? t("p_" + st.progress.code, st.progress.seconds) : (st.progress.text || "");
-  if (st.status === "failed" && st.reason) return t("d_" + st.reason);
+  if (st.progress && st.status === "running") return st.progress.code ? t("p_" + str(st.progress.code), st.progress.seconds) : txt(st.progress.text);
+  if (st.status === "failed" && st.reason) return t("d_" + str(st.reason));
   if (st.status !== "done") return "";
   if (id === "fetch") return t("d_fetch");
   if (id === "intake" && S.sample) return cpu(S.sample) + "，" + packer(S.sample.packer);
@@ -383,7 +389,7 @@ function stageDetail(id) {
   return "";
 }
 function paintStage(id) {
-  let li = document.querySelector('#trace li.stage[data-id="' + id + '"]'); const st = S.stage[id];
+  let li = [...document.querySelectorAll("#trace li.stage")].find((x) => x.dataset.id === id); const st = S.stage[id];
   if (!li) { li = el("li", "stage"); li.dataset.id = id; const b = el("div"); b.append(el("div", "head"), el("div", "why")); li.append(el("span", "t", mmss(st.t)), el("span", "n"), b); $("trace").append(li); }
   li.className = "stage " + st.status; li.querySelector(".head").textContent = t("stage_" + id); li.querySelector(".why").textContent = stageDetail(id).replace("，", lang === "zh" ? "，" : ", ");
 }
@@ -401,31 +407,31 @@ const unusable = (r) => !!r.not_evidence || r.key_confirmed === false;
 function digest(it) {
   if (!it.done) return ["", t("dg_running")];
   const r = it.json, aside = r && unusable(r) ? (lang === "zh" ? "，" : ", ") + t("not_evidence") : "";
-  if (!it.ok) return ["bad", String(it.text || "").replace(/^ERROR:\s*/, "").slice(0, 140)];
-  if (!r) return ["", String(it.text || "").slice(0, 90)];
+  if (!it.ok) return ["bad", txt(it.text).replace(/^ERROR:\s*/, "").slice(0, 140)];
+  if (!r) return ["", txt(it.text).slice(0, 90)];
   switch (it.name) {
     case "sample_info": return ["", t("dg_info", r.machine, r.bits, r.functions)];
-    case "extract_config": return r.found ? ["", t("dg_cfg", r.key, r.entries.length) + (r.credential_strings ? t("dg_cfg_creds", r.credential_strings.length) : "")] : ["bad", t(r.plaintext ? "dg_cfg_plain" : "dg_cfg_none")];
-    case "network_indicators": return ["", t("dg_net", r.plaintext_strings.length, r.ipv4_constants_in_code.length)];
-    case "list_functions": return ["", t("dg_funcs", r.functions.length, r.total)];
+    case "extract_config": return r.found ? ["", t("dg_cfg", r.key, arr(r.entries).length) + (r.credential_strings ? t("dg_cfg_creds", arr(r.credential_strings).length) : "")] : ["bad", t(r.plaintext ? "dg_cfg_plain" : "dg_cfg_none")];
+    case "network_indicators": return ["", t("dg_net", arr(r.plaintext_strings).length, arr(r.ipv4_constants_in_code).length)];
+    case "list_functions": return ["", t("dg_funcs", arr(r.functions).length, r.total)];
     case "decompile": return ["", t("dg_decomp", r.function, r.size) + (r.truncated ? t("dg_part") : "") + aside];
     case "strings": return ["", t("dg_strings", r.total)];
-    case "xrefs": return ["", t("dg_xrefs", (r.referenced_by_functions || []).length + (r.called_by || []).length)];
-    case "search_code": return ["", t("dg_search", r.matches.length)];
+    case "xrefs": return ["", t("dg_xrefs", arr(r.referenced_by_functions).length + arr(r.called_by).length)];
+    case "search_code": return ["", t("dg_search", arr(r.matches).length)];
     case "read_bytes": return ["", t("dg_read", r.length)];
-    case "try_decode": return ["", t("dg_decode", Math.round(r.printable_ratio * 100), r.decoded_strings.length) + aside];
-    case "check_rule": return !r.compiles ? ["bad", t("dg_rule_bad")] : r.timed_out ? ["bad", t("dg_rule_slow")] : r.matches_sample && !r.false_positives.length ? ["good", t("dg_rule_ok", r.clean_files_checked)] : ["bad", t(r.matches_sample ? "dg_rule_hit" : "dg_rule_miss") + t("dg_rule_fp", r.false_positives.length)];
+    case "try_decode": return ["", t("dg_decode", Math.round(num(r.printable_ratio) * 100), arr(r.decoded_strings).length) + aside];
+    case "check_rule": return !r.compiles ? ["bad", t("dg_rule_bad")] : r.timed_out ? ["bad", t("dg_rule_slow")] : r.matches_sample && !arr(r.false_positives).length ? ["good", t("dg_rule_ok", r.clean_files_checked)] : ["bad", t(r.matches_sample ? "dg_rule_hit" : "dg_rule_miss") + t("dg_rule_fp", arr(r.false_positives).length)];
     default: return ["", ""];
   }
 }
 function paintItem(it) {
   it.body.replaceChildren();
   if (it.kind === "note") { const text = it.error ? t("abort", it.text) : it.text; it.body.append(el("div", "head", text.length > 170 ? text.slice(0, 170) + "…" : text)); it.li.classList.toggle("fail", !!it.error); return; }
-  const head = el("div", "head", L[lang]["tool_" + it.name] || it.name), args = Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => String(v).slice(0, 34)).join(" ");
+  const head = el("div", "head", L[lang]["tool_" + it.name] || it.name), args = Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => str(v).slice(0, 34)).join(" ");
   if (args && it.name !== "submit_report") head.append(el("code", null, args));
   it.body.append(head);
   if (it.why) it.body.append(el("div", "why", it.why));
-  if (it.verify) { const bad = it.verify.checks.filter((c) => !c.ok).length, n = it.verify.checks.length; it.body.append(el("div", "out " + (bad ? "bad" : "good"), bad ? t("dg_verify_bad", it.verify.attempt, bad, n) : t("dg_verify_ok", it.verify.attempt, n))); }
+  if (it.verify) { const bad = objs(it.verify.checks).filter((c) => !c.ok).length, n = objs(it.verify.checks).length; it.body.append(el("div", "out " + (bad ? "bad" : "good"), bad ? t("dg_verify_bad", it.verify.attempt, bad, n) : t("dg_verify_ok", it.verify.attempt, n))); }
   else if (it.name !== "submit_report") { const [cls, text] = digest(it); if (text) it.body.append(el("div", "out " + cls, text)); }
   const x = it.addr != null ? mapX(it.addr, 100) : null;      // where in the file this step looked
   if (x != null) { const loc = el("div", "loc"), tick = el("i"); tick.style.left = x.toFixed(2) + "%"; loc.append(tick); it.body.append(loc); }
@@ -445,7 +451,7 @@ const Y_TOKEN = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|\b(0x[0-9a-fA-F]+|\d+)\b|(\$\w*)|
 const CLASSES = [null, "c-com", "c-str", "c-num", "c-sym", "c-kw"];
 function codeBlock(text, token) {
   const pre = el("div", "code");
-  for (const line of String(text).split("\n").filter((x) => x.trim())) {
+  for (const line of str(text).split("\n").filter((x) => x.trim())) {
     const div = el("div"), span = el("span"); let last = 0; token.lastIndex = 0;
     for (let m; (m = token.exec(line));) {
       if (m.index > last) span.append(line.slice(last, m.index));
@@ -458,7 +464,7 @@ function codeBlock(text, token) {
 }
 function hexBlock(lines) {
   const pre = el("div", "hex");
-  for (const line of lines) {
+  for (const line of arr(lines).map(str)) {
     const m = /^([0-9a-f]+)\s\s(.*?)\s\s+\|(.*)\|$/.exec(line);
     if (!m) { pre.append(line + "\n"); continue; }
     pre.append(el("span", "ad", m[1]), "  ");
@@ -469,53 +475,54 @@ function hexBlock(lines) {
 }
 const jump = (addr) => { const i = S.items.findIndex((x) => x.name === "decompile" && x.json && x.json.function === addr); return i >= 0 ? () => { S.follow = false; select(i); } : null; };
 const netRow = (e) => e.kind === "domain" || e.kind === "ipv4";
+const entryRows = (list) => objs(list).map((e) => tr(null, ["a", e.addr], ["d", t("kind_" + str(e.kind))], ["m", e.text], ["r", e.port != null ? str(e.port) : ""]));
 
 function renderEvidence() {
   const ev = $("ev"), it = S.items[S.sel];
   if (!it) return;
   ev.replaceChildren(); ev.scrollTop = 0;
   if (it.kind === "note") { $("ev-title").textContent = t("title_note"); $("ev-cmd").textContent = ""; ev.append(el("div", "say", it.error ? t("abort", it.text) : it.text)); if (it.thinking) ev.append(h3(t("h_think"), t("think_note")), el("div", "think", it.thinking)); return; }
-  $("ev-title").textContent = t("title_evidence"); $("ev-cmd").textContent = it.name + (it.name === "submit_report" ? "" : " " + Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => k + "=" + String(v).slice(0, 40)).join(" "));
-  const r = it.json, list = (a) => (a || []).join("  ");
+  $("ev-title").textContent = t("title_evidence"); $("ev-cmd").textContent = it.name + (it.name === "submit_report" ? "" : " " + Object.entries(it.args || {}).filter(([k]) => k !== "rule").map(([k, v]) => k + "=" + str(v).slice(0, 40)).join(" "));
+  const r = it.json, list = (a) => arr(a).map(str).join("  ");
   if (it.name === "submit_report" && it.verify) {
-    ev.append(table([t("th_check"), t("th_class"), t("th_value"), t("th_why")], it.verify.checks.map((c) => tr(null, [c.ok ? "yes" : "no", t(c.ok ? "pass" : "reject")], ["d nw", kindText(c)], ["m", checkKind(c) === "rule" && c.ok && c.clean != null ? t("dg_rule_ok", c.clean) : c.value], ["d", c.ok ? "" : whyText(c)]))));
+    ev.append(table([t("th_check"), t("th_class"), t("th_value"), t("th_why")], objs(it.verify.checks).map((c) => tr(null, [c.ok ? "yes" : "no", t(c.ok ? "pass" : "reject")], ["d nw", kindText(c)], ["m", checkKind(c) === "rule" && c.ok && c.clean != null ? t("dg_rule_ok", c.clean) : c.value], ["d", c.ok ? "" : whyText(c)]))));
   } else if (!it.done) { ev.append(el("p", "empty", t("ev_running")));
   } else if (!it.ok || !r) { ev.append(el("div", "raw", it.text || ""));
   } else if (it.name === "decompile") {
     ev.append(kv([[t("k_function"), r.function], [t("k_size"), t("n_bytes", r.size)], [t("k_callers"), list(r.callers)], [t("k_callees"), list(r.callees)], [t("k_note"), unusable(r) ? t("not_evidence") : null]]), codeBlock(r.code, C_TOKEN));
   } else if (it.name === "read_bytes") { ev.append(hexBlock(r.hexdump));
   } else if (it.name === "try_decode") {
-    const notes = [unusable(r) ? t("not_evidence") : "", r.note ? t("note_keychar_decode", String.fromCharCode(parseInt(r.key, 16))) : ""].filter(Boolean);
-    ev.append(kv([[t("k_key"), r.key], [t("k_ratio"), Math.round(r.printable_ratio * 100) + "%"], [t("k_note"), notes.join(lang === "zh" ? "。" : ". ")]]));
-    if (r.decoded_strings.length) ev.append(h3(t("h_decoded")), table(["#", t("th_text")], r.decoded_strings.map((s, i) => tr(null, ["r", String(i + 1)], ["m", s]))));
+    const notes = [unusable(r) ? t("not_evidence") : "", r.note ? t("note_keychar_decode", String.fromCharCode(parseInt(str(r.key), 16))) : ""].filter(Boolean);
+    ev.append(kv([[t("k_key"), r.key], [t("k_ratio"), Math.round(num(r.printable_ratio) * 100) + "%"], [t("k_note"), notes.join(lang === "zh" ? "。" : ". ")]]));
+    if (arr(r.decoded_strings).length) ev.append(h3(t("h_decoded")), table(["#", t("th_text")], arr(r.decoded_strings).map((s, i) => tr(null, ["r", String(i + 1)], ["m", s]))));
     ev.append(h3(t("h_bytes")), hexBlock(r.hexdump));
   } else if (it.name === "extract_config") {
     if (!r.found) { ev.append(kv([[t("k_result"), t(r.plaintext ? "plaintext" : "notfound")], [t("k_reason"), r.reason], [t("k_seen"), list(r.markers)]])); return; }
-    ev.append(kv([[t("k_algo"), r.algorithm], [t("k_key"), r.key], [t("k_tablefn"), r.table_init_function], [t("k_credfn"), list(r.credential_functions)], [t("k_note"), r.note ? t("note_keychar", String.fromCharCode(parseInt(r.key, 16))) : null]]));
-    ev.append(h3(t("h_entries"), t("count", r.entries.length)), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], r.entries.map((e) => tr(null, ["a", e.addr], ["d", t("kind_" + e.kind)], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
-    if ((r.credential_strings || []).length) ev.append(h3(t("h_creds"), t("count", r.credential_strings.length)), table([t("th_addr"), t("th_text")], r.credential_strings.map((e) => tr(null, ["a", e.addr], ["m", e.text]))));
-    if ((r.other_decoded_strings || []).length) ev.append(h3(t("h_others"), t("others_note")), table([t("th_addr"), t("th_text")], r.other_decoded_strings.map((e) => tr("dim", ["a", e.addr], ["m", e.text]))));
+    ev.append(kv([[t("k_algo"), r.algorithm], [t("k_key"), r.key], [t("k_tablefn"), r.table_init_function], [t("k_credfn"), list(r.credential_functions)], [t("k_note"), r.note ? t("note_keychar", String.fromCharCode(parseInt(str(r.key), 16))) : null]]));
+    ev.append(h3(t("h_entries"), t("count", objs(r.entries).length)), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], entryRows(r.entries)));
+    if (objs(r.credential_strings).length) ev.append(h3(t("h_creds"), t("count", objs(r.credential_strings).length)), table([t("th_addr"), t("th_text")], objs(r.credential_strings).map((e) => tr(null, ["a", e.addr], ["m", e.text]))));
+    if (objs(r.other_decoded_strings).length) ev.append(h3(t("h_others"), t("others_note")), table([t("th_addr"), t("th_text")], objs(r.other_decoded_strings).map((e) => tr("dim", ["a", e.addr], ["m", e.text]))));
   } else if (it.name === "network_indicators") {
-    ev.append(h3(t("h_plain")), table([t("th_addr"), t("th_text"), t("th_usedby")], r.plaintext_strings.map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", list(e.used_by)]))));
-    ev.append(h3(t("h_const")), table([t("th_ip"), t("th_const"), t("th_fn"), t("th_code"), ""], r.ipv4_constants_in_code.map((e) => tr(e.note ? "dim" : null, ["m", e.ip], ["a", e.constant], ["a", e.function], ["m", e.line], ["d", e.note ? t("dns") : ""]))));
+    ev.append(h3(t("h_plain")), table([t("th_addr"), t("th_text"), t("th_usedby")], objs(r.plaintext_strings).map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", list(e.used_by)]))));
+    ev.append(h3(t("h_const")), table([t("th_ip"), t("th_const"), t("th_fn"), t("th_code"), ""], objs(r.ipv4_constants_in_code).map((e) => tr(e.note ? "dim" : null, ["m", e.ip], ["a", e.constant], ["a", e.function], ["m", e.line], ["d", e.note ? t("dns") : ""]))));
   } else if (it.name === "list_functions") {
-    const biggest = Math.max(1, ...r.functions.map((f) => f.size));
-    ev.append(table([t("th_addr"), t("th_size"), t("th_calledby"), t("th_calls"), t("th_trait")], r.functions.map((f) => {
-      const row = tr(null, ["a", f.addr], ["r", String(f.size)], ["r", String(f.callers)], ["r", String(f.callees)], ["d", [f.xor_loop ? t("tr_xor") : "", f.calls_same_function ? t("tr_repeat", f.calls_same_function) : ""].filter(Boolean).join(lang === "zh" ? "，" : ", ")]);
-      const pct = (f.size / biggest * 100).toFixed(1); row.children[1].style.backgroundImage = "linear-gradient(to left, " + LINE + " " + pct + "%, transparent " + pct + "%)";   // a bar for the size, not a fade
+    const biggest = Math.max(1, ...objs(r.functions).map((f) => num(f.size)));
+    ev.append(table([t("th_addr"), t("th_size"), t("th_calledby"), t("th_calls"), t("th_trait")], objs(r.functions).map((f) => {
+      const row = tr(null, ["a", f.addr], ["r", str(f.size)], ["r", str(f.callers)], ["r", str(f.callees)], ["d", [f.xor_loop ? t("tr_xor") : "", f.calls_same_function ? t("tr_repeat", f.calls_same_function) : ""].filter(Boolean).join(lang === "zh" ? "，" : ", ")]);
+      const pct = (num(f.size) / biggest * 100).toFixed(1); row.children[1].style.backgroundImage = "linear-gradient(to left, " + LINE + " " + pct + "%, transparent " + pct + "%)";   // a bar for the size, not a fade
       const go = jump(f.addr); if (go) { row.classList.add("act"); row.onclick = go; } return row; })));
   } else if (it.name === "strings") {
-    ev.append(table([t("th_addr"), t("th_text"), t("th_usedby")], r.strings.map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", list(e.used_by)]))));
+    ev.append(table([t("th_addr"), t("th_text"), t("th_usedby")], objs(r.strings).map((e) => tr(null, ["a", e.addr], ["m", e.value], ["a", list(e.used_by)]))));
   } else if (it.name === "search_code") {
-    ev.append(table([t("th_fn"), t("th_code")], r.matches.map((e) => tr(null, ["a", e.function], ["m", e.line]))));
+    ev.append(table([t("th_fn"), t("th_code")], objs(r.matches).map((e) => tr(null, ["a", e.function], ["m", e.line]))));
   } else if (it.name === "xrefs") {
     ev.append(kv([[t("k_addr"), r.addr], [t("k_refby"), list(r.referenced_by_functions) || t("none")], [t("k_callby"), r.called_by ? list(r.called_by) || t("none") : null]]));
   } else if (it.name === "check_rule") {
-    ev.append(kv([[t("k_compile"), r.compiles ? t("ok") : t("fail") + " " + (r.error || "")], [t("k_result"), r.timed_out ? t("dg_rule_slow") : null], [t("k_match"), r.compiles ? t(r.matches_sample ? "yes" : "no") : null], [t("k_clean"), r.clean_files_checked], [t("k_fp"), r.compiles ? (r.false_positives.length ? list(r.false_positives) : "0") : null]]));
+    ev.append(kv([[t("k_compile"), r.compiles ? t("ok") : t("fail") + " " + txt(r.error)], [t("k_result"), r.timed_out ? t("dg_rule_slow") : null], [t("k_match"), r.compiles ? t(r.matches_sample ? "yes" : "no") : null], [t("k_clean"), r.clean_files_checked], [t("k_fp"), r.compiles ? (arr(r.false_positives).length ? list(r.false_positives) : "0") : null]]));
     ev.append(h3(t("h_rule")), codeBlock((it.args || {}).rule || "", Y_TOKEN));
   } else if (it.name === "sample_info") {
-    ev.append(kv([["SHA256", r.sha256], [t("k_cpu"), r.machine + " " + t("bits", r.bits) + (lang === "zh" ? "，" : ", ") + t(r.endian === "big" ? "big" : "little")], [t("k_packer"), packer(r.packer)], [t("k_size"), t("n_bytes", r.size)], [t("k_function"), r.functions], [t("k_strings"), r.strings]]));
-    ev.append(h3(t("h_blocks")), table([t("th_name"), t("th_start"), t("th_size"), t("th_perm")], (r.memory_blocks || []).map((b) => tr(null, ["m", b.name], ["a", b.start], ["r", String(b.size)], ["m", b.perm]))));
+    ev.append(kv([["SHA256", r.sha256], [t("k_cpu"), str(r.machine) + " " + t("bits", r.bits) + (lang === "zh" ? "，" : ", ") + t(r.endian === "big" ? "big" : "little")], [t("k_packer"), packer(r.packer)], [t("k_size"), t("n_bytes", r.size)], [t("k_function"), r.functions], [t("k_strings"), r.strings]]));
+    ev.append(h3(t("h_blocks")), table([t("th_name"), t("th_start"), t("th_size"), t("th_perm")], objs(r.memory_blocks).map((b) => tr(null, ["m", b.name], ["a", b.start], ["r", str(b.size)], ["m", b.perm]))));
   } else ev.append(el("div", "raw", JSON.stringify(r, null, 1)));
 }
 
@@ -525,40 +532,40 @@ function renderReport() {
   out.hidden = !(S.report && S.run); if (S.run) out.href = "/api/stix?run=" + encodeURIComponent(S.run);
   if (S.fallback) {
     const cfg = S.fallback; root.append(el("p", "verdict", t("fb_title")), el("p", "summary", t("fb_text")));
-    if (cfg && cfg.found) root.append(kv([[t("k_algo"), cfg.algorithm], [t("k_key"), cfg.key]]), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], cfg.entries.map((e) => tr(null, ["a", e.addr], ["d", t("kind_" + e.kind)], ["m", e.text], ["r", e.port != null ? String(e.port) : ""]))));
+    if (cfg && cfg.found) root.append(kv([[t("k_algo"), cfg.algorithm], [t("k_key"), cfg.key]]), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], entryRows(cfg.entries)));
     else root.append(el("div", "line", t("fb_none")));
     return;
   }
   if (!S.report) { root.append(el("p", "empty", t("report_empty"))); return; }
-  const r = S.report.report, all = S.report.verification.checks || [];
+  const r = S.report.report || {}, all = objs((S.report.verification || {}).checks);
   // Two items can show the same value (and long ones are compared by their first 200 characters): if either failed, both show as failed.
-  const checks = new Map(); for (const c of all) { const k = checkKind(c) + "|" + c.value; if (!checks.has(k) || !c.ok) checks.set(k, c); }
-  const look = (kind, value) => checks.get(kind + "|" + String(value).slice(0, 200));
+  const checks = new Map(); for (const c of all) { const k = checkKind(c) + "|" + str(c.value); if (!checks.has(k) || !c.ok) checks.set(k, c); }
+  const look = (kind, value) => checks.get(kind + "|" + str(value).slice(0, 200));
   const mark = (c) => c && c.ok ? ["yes", t("verified")] : ["no", t("unverified")];
   const finding = (role, value, cls, c, why, unchecked) => {
     const d = el("div", "find " + cls), top = el("div", "top"), val = el("span", "val"), m = unchecked ? ["", ""] : mark(c); val.append(el("span", null, value));
     top.append(el("span", "role", role), val, el("span", m[0], m[1])); d.append(top);
-    const notes = [why, c && !c.ok ? whyText(c) : ""].filter(Boolean); if (notes.length) d.append(el("div", "why", notes.join(lang === "zh" ? "。" : ". ")));
+    const notes = [txt(why), c && !c.ok ? whyText(c) : ""].filter(Boolean); if (notes.length) d.append(el("div", "why", notes.join(lang === "zh" ? "。" : ". ")));
     return d;
   };
-  const verdict = el("p", "verdict", L[lang]["fam_" + r.family] || t("fam_unknown")); if (L[lang]["conf_" + r.confidence]) verdict.append(el("small", null, t("conf_" + r.confidence)));
+  const verdict = el("p", "verdict", L[lang]["fam_" + str(r.family)] || t("fam_unknown")); if (L[lang]["conf_" + str(r.confidence)]) verdict.append(el("small", null, t("conf_" + str(r.confidence))));
   root.append(verdict, el("p", "summary", r.summary || r.summary_zh || ""));
   const nets = [];
   for (const [kind, key] of [["c2", "c2"], ["scan_receiver", "scan_receiver"], ["decoy", "decoy_addresses"]])
-    for (const ep of r[key] || []) { const shown = ep.port ? ep.address + ":" + ep.port : ep.address; nets.push(finding(t("role_" + kind), shown, kind === "decoy" ? "decoy" : "net", look(kind, shown), ep.evidence)); }
+    for (const ep of objs(r[key])) { const shown = ep.port ? str(ep.address) + ":" + str(ep.port) : ep.address; nets.push(finding(t("role_" + kind), shown, kind === "decoy" ? "decoy" : "net", look(kind, shown), ep.evidence)); }
   if (nets.length) root.append(h3(t("h_net")), ...nets);
   if (r.encryption) root.append(h3(t("h_enc")), el("div", "line", r.encryption));
   for (const [title, kind, key] of [["h_creds_r", "credential", "credential_strings"], ["h_strings_r", "string", "notable_strings"]]) {
-    const list = r[key] || []; if (!list.length) continue;
+    const list = arr(r[key]); if (!list.length) continue;
     const box = el("div", "creds"); let bad = 0;
     for (const s of list) { const c = look(kind, s); if (c && c.ok) box.append(el("span", null, s)); else { bad++; box.append(el("s", null, s)); } }
     root.append(h3(t(title), bad ? t("some_bad", list.length, bad) : t("all_ok", list.length)), box);
   }
-  if ((r.attack_methods || []).length) root.append(h3(t("h_attacks")), ...r.attack_methods.map((m) => finding(m.function || "", m.name, "method", m.function ? look("function", m.function) : null, m.evidence, !m.function)));
-  if ((r.mitre_attack || []).length) root.append(h3("MITRE ATT&CK", t("attack_note")), ...r.mitre_attack.map((m) => {
+  if (objs(r.attack_methods).length) root.append(h3(t("h_attacks")), ...objs(r.attack_methods).map((m) => finding(m.function || "", m.name, "method", m.function ? look("function", m.function) : null, m.evidence, !m.function)));
+  if (objs(r.mitre_attack).length) root.append(h3("MITRE ATT&CK", t("attack_note")), ...objs(r.mitre_attack).map((m) => {
     const c = look("technique", m.id), row = finding(m.id, m.name || m.id, "method", c, m.evidence);
     row.querySelector(".top").lastChild.textContent = t(c && c.ok ? "valid_id" : "unknown_id"); return row; }));
-  if ((r.differences_from_stock_mirai || []).length) { const ul = el("ul", "plain"); for (const d of r.differences_from_stock_mirai) ul.append(el("li", null, d)); root.append(h3(t("h_diff")), ul); }
+  if (arr(r.differences_from_stock_mirai).length) { const ul = el("ul", "plain"); for (const d of arr(r.differences_from_stock_mirai)) ul.append(el("li", null, d)); root.append(h3(t("h_diff")), ul); }
   if (r.yara_rule) { const c = all.find((x) => checkKind(x) === "rule"); root.append(h3(t("h_yara")), el("div", "line " + (c && c.ok ? "yes" : "no"), c && c.ok ? (c.clean != null ? t("dg_rule_ok", c.clean) : c.value) : c ? whyText(c) : t("rule_untested")), codeBlock(r.yara_rule, Y_TOKEN)); }
   const passed = all.filter((c) => c.ok).length, tally = el("div", "tally"), big = el("b", null, String(passed)), cells = el("div", "cells");
   big.append(el("i", null, " / " + all.length)); for (const c of all) cells.append(el("i", c.ok ? null : "no"));
@@ -567,44 +574,49 @@ function renderReport() {
 
 /* ---------- events ---------- */
 function apply(ev) {
-  if (ev.type === "meta") { showingRun = true; $("model").textContent = ev.model; $("endpoint").textContent = ev.endpoint;
+  if (ev.type === "meta") { showingRun = true; $("model").textContent = txt(ev.model); $("endpoint").textContent = txt(ev.endpoint);
   } else if (ev.type === "stage") {
-    const st = S.stage[ev.id] = Object.assign(S.stage[ev.id] || { t: ev.t }, { status: ev.status, functions: ev.functions, seconds: ev.seconds, cached: ev.cached, reason: ev.reason });
+    const id = str(ev.id), st = S.stage[id] = Object.assign(S.stage[id] || { t: ev.t }, { status: str(ev.status), functions: ev.functions, seconds: ev.seconds, cached: ev.cached, reason: ev.reason });
     if (typeof ev.detail === "string" && ev.detail) st.text = ev.detail;
-    if (ev.id === "ghidra" && ev.status === "done" && ev.functions != null) S.functions = ev.functions;
-    paintStage(ev.id); if (ev.status === "running") setStatus("stage_" + ev.id, "run"); else paintTop();
+    if (id === "ghidra" && ev.status === "done" && ev.functions != null) S.functions = ev.functions;
+    paintStage(id); if (ev.status === "running") setStatus("stage_" + id, "run"); else paintTop();
     $("trace-empty").hidden = true;
-  } else if (ev.type === "progress") { const st = S.stage[ev.id]; if (st) { st.progress = ev; paintStage(ev.id); }
+  } else if (ev.type === "progress") { const id = str(ev.id), st = S.stage[id]; if (st) { st.progress = ev; paintStage(id); }
   } else if (ev.type === "sample") { S.sample = ev; paintTop(); if (S.stage.intake) paintStage("intake");
-  } else if (ev.type === "bytemap") { S.map = ev; if (ev.functions != null && S.functions == null) S.functions = ev.functions; paintTop(); drawMap();
+  } else if (ev.type === "bytemap") {       // drawn again at every step from here on, so it is kept only if it can be drawn
+    if (typeof ev.cells === "string" && Number.isFinite(ev.total) && Array.isArray(ev.blocks) && ev.blocks.every((b) => b && typeof b.name === "string" && [b.start, b.size, b.off].every(Number.isFinite))) S.map = ev;
+    if (ev.functions != null && S.functions == null) S.functions = ev.functions; paintTop(); drawMap();
   } else if (ev.type === "say") {
-    if (ev.tok_s) { $("speed").textContent = String(Math.round(ev.tok_s)); $("speed-seg").hidden = false; }
-    if (ev.text && ev.text.trim()) paintItem(addItem({ kind: "note", text: ev.text.trim(), thinking: ev.thinking || "" }, ev.t));
-  } else if (ev.type === "tool_call") {
-    const addr = ev.args && /^0x[0-9a-f]+$/i.test(String(ev.args.addr)) ? parseInt(ev.args.addr, 16) : null;
-    paintItem(addItem({ kind: "step", name: ev.name, args: ev.args, why: ev.why, addr, done: false }, ev.t));
+    if (num(ev.tok_s)) { $("speed").textContent = String(Math.round(ev.tok_s)); $("speed-seg").hidden = false; }
+    const said = typeof ev.text === "string" ? ev.text.trim() : "";
+    if (said) paintItem(addItem({ kind: "note", text: said, thinking: ev.thinking || "" }, ev.t));
+  } else if (ev.type === "tool_call") {       // the arguments are the model's: any JSON value can be among them
+    const at = ev.args && ev.args.addr, addr = typeof at === "string" && /^0x[0-9a-f]+$/i.test(at) ? parseInt(at, 16) : null;
+    paintItem(addItem({ kind: "step", name: str(ev.name), args: ev.args, why: ev.why, addr, done: false }, ev.t));
   } else if (ev.type === "tool_result") {
-    const it = S.items.findLast((x) => x.kind === "step" && x.name === ev.name && !x.done); if (!it) return;
-    it.done = true; it.ok = ev.ok; it.text = ev.text;
-    try { it.json = ev.ok ? JSON.parse(ev.text) : null; } catch (e) { it.json = null; }      // older runs stored a truncated result
-    if (it.name === "extract_config" && it.json && it.json.found && it.json.entries.length) { const a = it.json.entries.map((e) => parseInt(e.addr, 16)); S.table = [Math.min(...a), Math.max(...a) + 16]; }
-    if (it.name === "decompile" && it.json && it.addr == null) it.addr = parseInt(it.json.function, 16);
+    const name = str(ev.name), it = S.items.findLast((x) => x.kind === "step" && x.name === name && !x.done); if (!it) return;
+    it.done = true; it.ok = ev.ok; it.text = txt(ev.text);
+    try { const r = ev.ok ? JSON.parse(it.text) : null; it.json = r && typeof r === "object" ? r : null; } catch (e) { it.json = null; }      // older runs stored a truncated result
+    if (it.name === "extract_config" && it.json && it.json.found && objs(it.json.entries).length) { const a = objs(it.json.entries).map((e) => parseInt(str(e.addr), 16)); S.table = [Math.min(...a), Math.max(...a) + 16]; }
+    if (it.name === "decompile" && it.json && it.addr == null) it.addr = parseInt(str(it.json.function), 16);
     paintItem(it); if (S.items[S.sel] === it) renderEvidence(); drawMap();
   } else if (ev.type === "verify") {
     const it = S.items.findLast((x) => x.name === "submit_report"); if (!it) return;
     it.verify = ev; it.done = true; it.ok = ev.ok; paintItem(it); if (S.items[S.sel] === it) renderEvidence();
   } else if (ev.type === "report") { S.report = ev; renderReport();
   } else if (ev.type === "fallback") { S.fallback = ev.config || {}; renderReport();
-  } else if (ev.type === "error") { paintItem(addItem({ kind: "note", text: ev.text, thinking: "", error: true }, ev.t));
+  } else if (ev.type === "error") { paintItem(addItem({ kind: "note", text: txt(ev.text), thinking: "", error: true }, ev.t));
   } else if (ev.type === "done") {
     S.live = false; clearInterval(clockTimer); $("new").hidden = false; $("latest").hidden = true;
     setStatus(ev.status === "verified" ? "status_verified" : ev.status === "unverified" ? "status_unverified" : "status_failed", ev.status === "verified" ? "ok" : "bad");
   }
 }
-function feed(ev) { S.events.push(ev); apply(ev); }
+// One event that the page cannot draw must not stop the run: the rest is still shown, and the run still ends.
+function draw(ev) { try { apply(ev); } catch (e) { console.error(e); } }
+function feed(ev) { S.events.push(ev); draw(ev); }
 
 function resetView() {
-  Object.assign(S, { preview: null, items: [], sel: -1, follow: true, map: null, table: null, sample: null, functions: null, stage: {}, report: null, fallback: null });
+  Object.assign(S, { preview: null, items: [], sel: -1, follow: true, map: null, table: null, sample: null, functions: null, stage: Object.create(null), report: null, fallback: null });
   $("trace").replaceChildren(); $("ev").replaceChildren(); $("ev-cmd").textContent = ""; $("ev-title").textContent = t("title_evidence"); $("latest").hidden = true; $("speed-seg").hidden = true;
   renderReport(); drawMap();
 }
@@ -620,7 +632,7 @@ function setLang(next) {
   lang = next; store("perseus.lang", lang); applyStatic();
   if (showingRun) {                       // rebuild the run on screen from its events, in the new language
     const sel = S.sel, follow = S.follow, live = S.live; resetView(); S.follow = false;
-    for (const ev of S.events) apply(ev);
+    for (const ev of S.events) draw(ev);
     S.live = live; S.follow = follow; if (sel >= 0 && S.items[sel]) select(sel);
   } else { renderReport(); if (homeState) renderHome(homeState); }
   paintTop(); drawMap();
@@ -644,25 +656,25 @@ function renderHome(s) {
   const opts = el("div", "opts"), iso = s.isolation, failed = iso ? iso.filter((c) => !c.ok) : [];
   const pick = el("select"), label = el("label", null, t("report_lang")); for (const [v, text] of [["zh", "中文"], ["en", "English"]]) { const o = el("option", null, text); o.value = v; pick.append(o); }
   pick.value = reportLang || lang; pick.onchange = () => { reportLang = pick.value; store("perseus.report", reportLang); }; label.append(pick); opts.append(label);
-  if (!iso || failed.length) opts.append(el("span", failed.length ? "no" : null, !iso ? t("iso_unknown") : t("iso_bad", failed.map((c) => t("iso_" + c.check)).join(lang === "zh" ? "、" : ", "))));
+  if (!iso || failed.length) opts.append(el("span", failed.length ? "no" : null, !iso ? t("iso_unknown") : t("iso_bad", failed.map((c) => t("iso_" + str(c.check))).join(lang === "zh" ? "、" : ", "))));
   ev.append(box, opts, notice);
   // left pane: past runs, one row each, click to replay
   const sep = lang === "zh" ? "，" : ", ", list = $("trace"), sel = $("rate"); list.replaceChildren(); $("trace-empty").hidden = s.runs.length > 0;
   sel.replaceChildren(); for (const [v, key] of [[1, "speed1"], [4, "speed4"], [16, "speed16"]]) { const o = el("option", null, t(key)); o.value = v; sel.append(o); }
   sel.value = String(rate); sel.onchange = () => { rate = Number(sel.value); }; sel.hidden = !s.runs.length;
   for (const r of s.runs.slice(0, 30)) {
-    const li = el("li", "pick run stage " + (r.status === "verified" ? "done" : r.status === "running" ? "running" : "failed")), body = el("div"), dated = /^\d{8}-\d{6}/.test(r.id);
-    body.append(el("div", "head", short(r.sample || "", 18, 8)), el("div", "why", r.model + sep + (r.lang === "en" ? "English" : "中文")),
-      el("div", "out" + (r.status === "verified" || r.status === "running" ? "" : " bad"), t("status_" + r.status) + sep + t("steps_took", r.steps, mmss(r.seconds)) + (dated ? sep + r.id.slice(4, 6) + "/" + r.id.slice(6, 8) : "")));
-    li.append(el("span", "t", dated ? r.id.slice(9, 11) + ":" + r.id.slice(11, 13) : ""), el("span", "n"), body);
-    li.onclick = () => replay(r.id).catch((e) => say("err_replay", e)); list.append(li);
+    const li = el("li", "pick run stage " + (r.status === "verified" ? "done" : r.status === "running" ? "running" : "failed")), body = el("div"), id = txt(r.id), dated = /^\d{8}-\d{6}/.test(id);
+    body.append(el("div", "head", short(r.sample || "", 18, 8)), el("div", "why", txt(r.model) + sep + (r.lang === "en" ? "English" : "中文")),
+      el("div", "out" + (r.status === "verified" || r.status === "running" ? "" : " bad"), t("status_" + str(r.status)) + sep + t("steps_took", r.steps, mmss(r.seconds)) + (dated ? sep + id.slice(4, 6) + "/" + id.slice(6, 8) : "")));
+    li.append(el("span", "t", dated ? id.slice(9, 11) + ":" + id.slice(11, 13) : ""), el("span", "n"), body);
+    li.onclick = () => replay(id).catch((e) => say("err_replay", e)); list.append(li);
   }
   // right pane: what "verified" means, and whether the analysis container is confined as it should be
   renderReport();
-  if (iso) $("rep").append(h3(t("h_isolation")), table([t("th_check"), t("th_result")], iso.map((c) => tr(null, [null, t("iso_" + c.check)], [c.ok ? "yes" : "no", t(c.ok ? "pass" : c.unreadable ? "iso_unreadable" : "iso_fail")]))));
+  if (iso) $("rep").append(h3(t("h_isolation")), table([t("th_check"), t("th_result")], iso.map((c) => tr(null, [null, t("iso_" + str(c.check))], [c.ok ? "yes" : "no", t(c.ok ? "pass" : c.unreadable ? "iso_unreadable" : "iso_fail")]))));
   ev.append(h3(t("h_samples"), t("count", s.samples.length) + sep + t("samples_hint")));
   ev.append(s.samples.length ? table([t("th_sample"), t("th_bytes"), t("th_cpu"), t("th_packer"), t("th_size")], s.samples.map((x) => {
-    const row = tr("act", ["m nw", short(x.name, 14, 8)], [null, ""], ["d nw", x.machine ? cpu(x) : ""], ["d", x.packer == null ? "" : packer(x.packer, true)], ["r nw", x.size ? x.size.toLocaleString() : ""]);
+    const row = tr("act", ["m nw", short(x.name, 14, 8)], [null, ""], ["d nw", x.machine ? cpu(x) : ""], ["d", x.packer == null ? "" : packer(x.packer, true)], ["r nw", x.size ? num(x.size).toLocaleString() : ""]);
     if (x.thumb) row.children[1].append(fingerprint(x.thumb)); else row.children[1].append(el("span", "d", x.machine ? t("notyet") : ""));
     row.onclick = () => { if (!s.active) start("inbox", x.name); };
     row.onmouseenter = () => { S.preview = x; paintTop(); drawMap(); }; row.onmouseleave = () => { if (S.preview === x) { S.preview = null; paintTop(); drawMap(); } };
@@ -682,7 +694,7 @@ async function follow(run) {
   for (;;) {
     let batch; try { batch = (await api("/api/events?run=" + encodeURIComponent(run) + "&since=" + cursor)).events; } catch (e) { batch = []; }
     if (mine !== token) return;
-    for (const ev of batch) { if (clockBase == null) clockBase = performance.now() - ev.t * 1000; feed(ev); }
+    for (const ev of batch) { if (clockBase == null) clockBase = performance.now() - num(ev.t) * 1000; feed(ev); }
     cursor += batch.length; if (batch.some((ev) => ev.type === "done")) break;
     await new Promise((r) => setTimeout(r, 600));
   }
@@ -693,9 +705,9 @@ async function replay(run) {
   const mine = clear(); S.run = run; following = null; showingRun = true; S.live = true; S.replaying = true; $("trace-empty").hidden = true; $("new").hidden = false; setStatus("status_prep", "run");
   let prev = 0;
   for (const ev of events) {
-    await new Promise((r) => setTimeout(r, Math.min((ev.t - prev) * 1000 / rate, 1200)));
+    await new Promise((r) => setTimeout(r, Math.min((num(ev.t) - prev) * 1000 / rate, 1200)));
     if (mine !== token) return;
-    prev = ev.t; $("clock").textContent = mmss(ev.t); feed(ev);
+    prev = num(ev.t); $("clock").textContent = mmss(ev.t); feed(ev);
   }
 }
 async function start(source, value) { try { follow((await api("/api/run", { source, value, lang: reportLang || lang })).run); } catch (e) { say("err_start", e); } }

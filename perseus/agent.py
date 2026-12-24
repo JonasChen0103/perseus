@@ -102,8 +102,13 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                 args, bad = {}, True
             else:
                 bad = False
+            # The event holds every argument as a plain value: a list or an object goes in as its
+            # JSON text. The viewer shows arguments as text, and a model can build an object that
+            # breaks a page which turns it into text. The tools and the verification below get the
+            # arguments as they were sent.
             emit({"type": "tool_call", "step": step, "name": name, "why": str(args.get("why", ""))[:300],
-                  "args": {k: v for k, v in args.items() if k != "why"}})
+                  "args": {k: v if v is None or isinstance(v, (str, int, float)) else json.dumps(v, ensure_ascii=False)
+                           for k, v in args.items() if k != "why"}})
 
             if bad:
                 ok, content = False, ("ERROR: the tool arguments were not valid JSON, or held a number "
