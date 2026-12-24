@@ -1,8 +1,8 @@
 """Viewer backend. Standard library only; docker-compose publishes it on 127.0.0.1:8765.
 
 GET  /                      the viewer
+GET  /static/...            the viewer's own files: styles, scripts, the emblem
 GET  /fonts/...             its fonts, self-hosted
-GET  /logo.png              the emblem, which is also the tab icon
 GET  /api/state             model, inbox files, past runs, the active run
 GET  /api/events?run=&since= events of one run from index `since`
 GET  /api/stix?run=         the verified part of a finished run as a STIX 2.1 bundle
@@ -21,10 +21,10 @@ from urllib.parse import parse_qs, urlparse
 from . import client, llm, pipeline, stix
 
 PORT = 8765
-VIEWER = Path(__file__).with_name("viewer.html")
-LOGO = Path(__file__).with_name("logo.png")
+STATIC = Path(__file__).resolve().with_name("static")       # the viewer: its page, styles, scripts and emblem
 FONTS = Path("/app/fonts")          # built into the image, see docker/fonts.sh
-FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
+FILE_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".png": "image/png",
+              ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 INBOX = Path("/inbox")
 _LOCAL_HOST = re.compile(r"(localhost|127\.0\.0\.1)(:[0-9]{1,5})?")    # Host header check; blocks DNS rebinding
 _RUN_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
@@ -148,6 +148,14 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, pipeline.to_json(obj).encode(), "application/json; charset=utf-8")
 
+    def _file(self, root: Path, name: str, cache: str) -> None:
+        """A file from under root, if it is one of the kinds the viewer is made of."""
+        target = (root / name).resolve()
+        if root in target.parents and target.is_file() and target.suffix in FILE_TYPES:
+            self._send(200, target.read_bytes(), FILE_TYPES[target.suffix], cache)
+        else:
+            self._json({"error": "not found"}, 404)
+
     def _host_ok(self) -> bool:
         if _LOCAL_HOST.fullmatch(self.headers.get("Host") or ""):
             return True
@@ -168,15 +176,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlparse(self.path)
         if url.path == "/":
-            self._send(200, VIEWER.read_bytes(), "text/html; charset=utf-8")
-        elif url.path == "/logo.png":
-            self._send(200, LOGO.read_bytes(), "image/png", "public, max-age=604800")
+            self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path.startswith("/static/"):
+            self._file(STATIC, url.path[len("/static/"):], "no-store")
         elif url.path.startswith("/fonts/"):
-            target = (FONTS / url.path[len("/fonts/"):]).resolve()
-            if FONTS in target.parents and target.is_file() and target.suffix in FONT_TYPES:
-                self._send(200, target.read_bytes(), FONT_TYPES[target.suffix], "public, max-age=604800")
-            else:
-                self._json({"error": "not found"}, 404)
+            self._file(FONTS, url.path[len("/fonts/"):], "public, max-age=604800")
         elif url.path.startswith("/api/") and not self._same_site():
             return
         elif url.path == "/api/state":

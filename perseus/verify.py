@@ -7,6 +7,8 @@ out of each result: what the tools themselves add (field names, counts, offsets)
 
 Results carry codes, not prose, so the viewer can show them in any language:
   kind: c2 | scan_receiver | decoy | credential | string | function | technique | rule | text | report
+  at  : the report item the check is about, as "field/index" ("c2/0", "credential_strings/3",
+        "yara_rule"). A check of the free text or of the report as a whole has none.
   why : address_not_seen | port_not_seen | not_seen | no_function | no_technique | bad_address |
         bad_shape | nothing_checked | rule_compile | rule_slow | rule_no_match | rule_false_positive
 """
@@ -47,6 +49,7 @@ _HOST = re.compile(r"(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9]
 # letter of the word after it. Each of these stands for one character that is no part of a word.
 # \xNN is left as it is: its two digits cannot be told from hex digits of the text that follows.
 _ESCAPE = re.compile(r"""\\[0abtnvfr\\"']""")
+_FUNCTION = re.compile(r"(?:FUN_|0x)?[0-9a-fA-F]{1,16}")     # a function's address, as the tools write it
 
 
 @lru_cache(maxsize=1)
@@ -138,8 +141,11 @@ def clean(report) -> tuple[dict, list[str]]:
         if not text(m.get("name")) or not isinstance(m.get("function"), (str, type(None))):
             bad.append("attack_methods")
             continue
-        out["attack_methods"].append({"name": text(m["name"]), "function": text(m.get("function")),
-                                      "evidence": text(m.get("evidence"))})
+        function = text(m.get("function"))
+        if function and not _FUNCTION.fullmatch(function):      # prose in the address field would stand beside a check mark
+            bad.append("attack_methods")
+            function = ""
+        out["attack_methods"].append({"name": text(m["name"]), "function": function, "evidence": text(m.get("evidence"))})
 
     out["mitre_attack"] = []
     for m in items("mitre_attack"):
@@ -171,8 +177,9 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
     text = "\n".join(pieces)
     checks: list[dict] = []
 
-    def add(kind: str, value, ok: bool, why: str = "", **extra) -> None:
-        checks.append({"kind": kind, "value": str(value)[:200], "ok": bool(ok), "why": "" if ok else why, **extra})
+    def add(kind: str, value, ok: bool, why: str = "", at: str = "", **extra) -> None:
+        checks.append({"kind": kind, "value": str(value)[:200], "ok": bool(ok), "why": "" if ok else why,
+                       **({"at": at} if at else {}), **extra})
 
     def unseen(prose: str) -> list[str]:
         """The IPv4 addresses written in a piece of free text that no tool showed."""
@@ -182,35 +189,30 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
         add("report", field, False, "bad_shape")
 
     for kind, key in ENDPOINTS:
-        for ep in report[key]:
+        for i, ep in enumerate(report[key]):
             addr, port = ep["address"], ep.get("port")
-            shown = f"{addr}:{port}" if port else addr
-            if not _address(addr):
-                add(kind, shown, False, "bad_address")
-            elif not _seen(addr, text):
-                add(kind, shown, False, "address_not_seen")
-            elif port and not _port_seen(port, evidence):
-                add(kind, shown, False, "port_not_seen")
-            else:
-                add(kind, shown, True)
+            why = ("bad_address" if not _address(addr) else "address_not_seen" if not _seen(addr, text)
+                   else "port_not_seen" if port and not _port_seen(port, evidence) else "")
+            add(kind, f"{addr}:{port}" if port else addr, not why, why, at=f"{key}/{i}")
 
     for kind, key in (("credential", "credential_strings"), ("string", "notable_strings")):
-        for s in report[key]:
+        for i, s in enumerate(report[key]):
             # The pieces of evidence are joined by line breaks, so a string with one in it could
             # run from the end of one piece into the start of the next. It must lie within one.
-            add(kind, s, any(_seen(s, p) for p in pieces) if "\n" in s else _seen(s, text), "not_seen")
+            add(kind, s, any(_seen(s, p) for p in pieces) if "\n" in s else _seen(s, text), "not_seen", at=f"{key}/{i}")
 
-    cited = [m["function"] for m in report["attack_methods"] if m["function"]]
+    cited = [(i, m["function"]) for i, m in enumerate(report["attack_methods"]) if m["function"]]
     if cited:
         try:
-            known = call("known_functions", {"sha256": sha256, "addrs": cited})
+            known = call("known_functions", {"sha256": sha256, "addrs": [addr for _, addr in cited]})
         except client.WorkerError:
             known = {}
-        for addr in cited:
-            add("function", addr, known.get(addr, False), "no_function")
+        for i, addr in cited:
+            add("function", addr, known.get(addr, False), "no_function", at=f"attack_methods/{i}")
 
-    for tid in dict.fromkeys(m["id"] for m in report["mitre_attack"]):
-        add("technique", tid, tid in techniques(), "no_technique")
+    ids = [m["id"] for m in report["mitre_attack"]]
+    for tid in dict.fromkeys(ids):      # an id listed twice is one claim, checked where it first stands
+        add("technique", tid, tid in techniques(), "no_technique", at=f"mitre_attack/{ids.index(tid)}")
 
     rule = report["yara_rule"]
     if rule:
@@ -218,18 +220,18 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
             r = call("check_rule", {"sha256": sha256, "rule": rule})
         except client.WorkerError as e:
             r = {"compiles": False, "error": str(e)}
+        why, extra = "", {"clean": r.get("clean_files_checked", 0)}
         if not r.get("compiles"):
-            add("rule", "YARA", False, "rule_compile", detail=str(r.get("error", ""))[:300])
+            why, extra = "rule_compile", {"detail": str(r.get("error", ""))[:300]}
         elif r.get("timed_out"):        # a scan that did not finish proves nothing about the files it skipped
-            add("rule", "YARA", False, "rule_slow")
+            why, extra = "rule_slow", {}
         elif not r.get("matches_sample"):
-            add("rule", "YARA", False, "rule_no_match")
+            why, extra = "rule_no_match", {}
         elif r.get("false_positives"):
-            add("rule", "YARA", False, "rule_false_positive", detail=", ".join(r["false_positives"][:3]))
+            why, extra = "rule_false_positive", {"detail": ", ".join(r["false_positives"][:3])}
         elif unseen(rule):              # its meta values and comments are free text, and the rule is exported whole
-            add("rule", "YARA", False, "address_not_seen", detail=", ".join(unseen(rule)[:3]))
-        else:
-            add("rule", "YARA", True, clean=r.get("clean_files_checked", 0))
+            why, extra = "address_not_seen", {"detail": ", ".join(unseen(rule)[:3])}
+        add("rule", "YARA", not why, why, at="yara_rule", **extra)
 
     # An address written into the free text is still a claim about the sample. The name of an attack
     # method is free text too.
@@ -330,6 +332,12 @@ def demo() -> None:
         assert why({"c2": [{"address": "cnc.example.test", "port": digits}]}) == ["bad_shape"], digits
     assert why({"yara_rule": ["rule x { condition: true }"]}) == ["bad_shape"]
     assert why({"attack_methods": ["udp flood"]}) == ["nothing_checked"]
+    # the function field holds an address and nothing else: prose there would stand beside the check's mark
+    for prose in ("the_real_c2_is_evil.example.org_00401276", "0x4_0_1_2_7_6", "\uff10\uff10401276", "FUN_zzzz"):
+        assert why({"c2": ["cnc.example.test"], "attack_methods": [{"name": "x", "function": prose}]}) == ["bad_shape", ""], prose
+    # each check says which item of the report it is about
+    placed = verify({"c2": ["evil.example.net", "cnc.example.test"], "credential_strings": ["root"]}, evidence, sha)["checks"]
+    assert [(c.get("at"), c["ok"]) for c in placed] == [("c2/0", False), ("c2/1", True), ("credential_strings/0", True)], placed
     junk = [None, 0, 1.5, True, "x", [], {}, [None], [1], ["x"], [[]], [{}], [{"address": 5}], {"address": []},
             [{"address": "a", "port": -1}], [{"name": 3}], [{"name": "n", "function": 7}], [{"id": 1498}]]
     for key in ("family", "summary", "yara_rule", "c2", "scan_receiver", "decoy_addresses", "credential_strings",

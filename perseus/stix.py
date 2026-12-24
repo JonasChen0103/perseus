@@ -42,12 +42,8 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
     if not sample or not final:
         return None
     report = final["report"]
-    # A check is matched to its report item by kind and shown value. Two items can share both: one
-    # host written in two ways, two long strings alike in their first 200 characters. If either of
-    # them failed, neither is exported.
-    checks = final["verification"]["checks"]
-    passed = ({(c["kind"], c["value"]) for c in checks if c["ok"]}
-              - {(c["kind"], c["value"]) for c in checks if not c["ok"]})
+    # Each check names the report item it is about ("c2/0"). An item is exported if its own check passed.
+    passed = {c.get("at") for c in final["verification"]["checks"] if c["ok"]}
     m = re.match(r"(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)", run_id)
     when = "{}-{}-{}T{}:{}:{}.000Z".format(*m.groups()) if m else time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
     objects: list[dict] = []
@@ -78,9 +74,9 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
         if kind not in _ROLE:           # a decoy is there to mislead; it is not an indicator
             continue
         listed: set = set()
-        for ep in report.get(key) or []:
+        for i, ep in enumerate(report.get(key) or []):
             addr, port = ep["address"], ep.get("port")
-            if (kind, f"{addr}:{port}" if port else addr) not in passed or (addr, port) in listed:
+            if f"{key}/{i}" not in passed or (addr, port) in listed:
                 continue
             sco = "ipv4-addr" if re.fullmatch(r"[0-9.]+", addr) else "domain-name"
             seen = _observable(sco, value=addr)
@@ -97,20 +93,21 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
             link(indicator, "indicates", malware)
             link(malware, "communicates-with", seen["id"])
 
-    if report.get("yara_rule") and ("rule", "YARA") in passed:
+    if report.get("yara_rule") and "yara_rule" in passed:
         rule = made("indicator", "yara", name="YARA rule for this sample", indicator_types=["malicious-activity"],
                     description="Compiles, matches the sample and matched none of the clean system binaries it was tried on.",
                     pattern=report["yara_rule"], pattern_type="yara", valid_from=when)
         link(rule, "indicates", malware)
 
     names = verify.techniques()
-    for tid in dict.fromkeys(item["id"] for item in report.get("mitre_attack") or []):
-        if ("technique", tid) in passed and tid in names:
+    ids = [item["id"] for item in report.get("mitre_attack") or []]
+    for tid in dict.fromkeys(ids):
+        if f"mitre_attack/{ids.index(tid)}" in passed and tid in names:
             pattern = made("attack-pattern", tid, name=names[tid],
                            external_references=[{"source_name": "mitre-attack", "external_id": tid}])
             link(malware, "uses", pattern)
 
-    creds = [s for s in report.get("credential_strings") or [] if ("credential", s) in passed]
+    creds = [s for i, s in enumerate(report.get("credential_strings") or []) if f"credential_strings/{i}" in passed]
     if creds:
         made("note", "credentials", abstract="Credential strings built into the sample",
              content="\n".join(creds), object_refs=[malware])

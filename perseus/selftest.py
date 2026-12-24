@@ -80,7 +80,7 @@ def scripted_chat(messages: list[dict], tools: list[dict], on_text=None, session
     if turn == 3 + len(probes):     # addresses that are not in the sample: verification must refuse them
         report["c2"] += [{"address": "invented.example.net", "port": 23}, {"address": FAKE},
                          {"address": c2["text"], "port": FAKE_PORT}, {"address": c2["text"], "port": FAKE_PORT % 256}]
-        report["attack_methods"].append({"name": "made up", "evidence": "none", "function": "FUN_zzzz"})
+        report["attack_methods"].append({"name": "made up", "evidence": "none", "function": "FUN_7ffffff0"})
         report["mitre_attack"].append({"id": "T9999", "evidence": "none"})
         return _call("submit_report", why="提交報告（故意夾帶捏造的位址和函式）", **report), "", stats
     return _call("submit_report", why="拿掉被退回的項目後重新提交", **report), "", stats
@@ -140,7 +140,7 @@ def cut_values(sha: str, table: dict, c2: str) -> None:
 
 
 def export_collisions(sample: dict, table: dict) -> None:
-    """Report items that show the same value share one check, and the same address can turn up twice."""
+    """Two report items can show the same value, and the same address can turn up twice."""
     sha = sample["sha256"]
     first, second = [e for e in table["entries"] if e["kind"] == "domain"][:2]
     host, port, other = first["text"], first["port"], second["port"]
@@ -154,9 +154,11 @@ def export_collisions(sample: dict, table: dict) -> None:
         assert len(ids) == len(set(ids)), "two objects share an id"
         return objects
 
-    # the first is refused (host and port in one string), the second passes, and both show as host:port
+    # The first is refused (host and port in one string), the second passes, and both show as host:port.
+    # Each has its own check, so the one that passed is exported and the one that was refused is not.
     objects = export({"c2": [{"address": f"{host}:{port}", "port": 0}, {"address": host, "port": port}]})
-    assert not [o for o in objects if o["type"] in ("domain-name", "indicator")], "a refused address was exported"
+    assert [o["value"] for o in objects if o["type"] == "domain-name"] == [host], "the refused address, or neither"
+    assert len([o for o in objects if o["type"] == "indicator"]) == 1, objects
     export({"c2": [{"address": host, "port": port}], "scan_receiver": [{"address": host, "port": port}]})
     again = {"address": host, "port": port}
     objects = export({"c2": [again, {"address": host, "port": other}, again]})
@@ -234,8 +236,9 @@ def model_failures(name: str, sha: str) -> None:
         assert json.loads(log.path.read_text(encoding="utf-8"), parse_constant=_bare_word)["seen"] == [None]
         log.path.write_text('{"type": "sample", "sha256": "%s", "size": 1e999}\n{"type": "report", "report": '
                             '{"credential_strings": ["\\udcff"]}, "verification": {"checks": [{"kind": "credential", '
-                            '"value": "\\udcff", "ok": true}]}, "t": -Infinity}\n' % sha, encoding="utf-8")
-        assert served("/logo.png")[0] == b"200" and served("/logo.png")[1].startswith(b"\x89PNG")       # the tab icon
+                            '"value": "\\udcff", "ok": true, "at": "credential_strings/0"}]}, "t": -Infinity}\n' % sha, encoding="utf-8")
+        assert served("/static/logo.png")[0] == b"200" and served("/static/logo.png")[1].startswith(b"\x89PNG")       # the tab icon
+        assert served("/static/../web.py")[0] == served("/static/index.html")[0] == b"404"       # nothing but the viewer's files
         for path in ("/api/events?run=nan", "/api/stix?run=nan"):
             code, body = served(path)
             assert code == b"200" and b"?" in body and json.loads(body, parse_constant=_bare_word), path
@@ -423,7 +426,7 @@ def main(name: str) -> None:
     c2 = report_c2(events)
     assert refused == {"invented.example.net:23": "address_not_seen", FAKE: "address_not_seen",
                        f"{c2}:{FAKE_PORT}": "port_not_seen", f"{c2}:{FAKE_PORT % 256}": "port_not_seen",
-                       "FUN_zzzz": "no_function", "T9999": "no_technique"}, refused        # and nothing else
+                       "FUN_7ffffff0": "no_function", "T9999": "no_technique"}, refused        # and nothing else
     report = next(e for e in events if e["type"] == "report")
     passed = sum(c["ok"] for c in report["verification"]["checks"])
 

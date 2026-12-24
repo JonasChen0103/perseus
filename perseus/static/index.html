@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perseus</title>
-<link rel="icon" href="/logo.png" type="image/png">
+<link rel="icon" href="/static/logo.png" type="image/png">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <style>
   /* Cyberpunk palette on black: neon cyan, magenta and hazard yellow. The only ornament is the slant:
@@ -172,7 +172,7 @@
 <body>
 
 <div id="top">
-  <a class="brand" id="home" href="/"><img src="/logo.png" alt="" width="34" height="34">perseus</a>
+  <a class="brand" id="home" href="/"><img src="/static/logo.png" alt="" width="34" height="34">perseus</a>
   <div class="right">
     <span class="seg"><i data-t="hdr_model"></i><b id="model"></b></span>
     <span class="seg"><i data-t="hdr_at"></i><span id="endpoint"></span></span>
@@ -236,7 +236,7 @@ zh: {
   h_net: "網路指標", role_c2: "C2", role_scan_receiver: "回報位址", role_decoy: "誘餌", h_enc: "設定的加密方式", h_creds_r: "內建的帳號與密碼字串", h_strings_r: "其他解出的字串", all_ok: "{0} 個全部已驗證", some_bad: "{0} 個裡有 {1} 個未驗證，已劃掉",
   h_attacks: "攻擊方式", h_diff: "和原版 Mirai 的差異", h_yara: "偵測規則", verified: "已驗證", unverified: "未驗證", rule_untested: "沒有測試", tally: "項檢查通過。每一格是一項。",
   fb_title: "模型沒有交出報告", fb_text: "以下是確定性工具單獨解出的結果，沒有經過模型判讀。", fb_none: "沒有找到設定表",
-  ck_c2: "C2", ck_scan_receiver: "回報位址", ck_decoy: "誘餌位址", ck_credential: "帳密字串", ck_string: "字串", ck_function: "函式位址", ck_rule: "偵測規則", ck_report: "報告格式", ck_technique: "ATT&CK 技術", ck_text: "報告文字", export_stix: "匯出 STIX 2.1", print: "列印 / PDF", sheet_title: "分析報告", k_run: "分析編號", written_other: "這份報告的敘述是模型用英文寫的，報告語言要在分析開始前選，切換介面語言不會翻譯它。", attack_note: "編號經過核對，對應關係是模型的判讀", valid_id: "編號有效", unknown_id: "查無此編號",
+  ck_c2: "C2", ck_scan_receiver: "回報位址", ck_decoy: "誘餌位址", ck_credential: "帳密字串", ck_string: "字串", ck_function: "函式位址", ck_rule: "偵測規則", ck_report: "報告格式", ck_technique: "ATT&CK 技術", ck_text: "報告文字", export_stix: "匯出 STIX 2.1", print: "列印 / PDF", sheet_title: "分析報告", k_run: "分析編號", written_other: "這份報告的敘述是模型用英文寫的，報告語言要在分析開始前選，切換介面語言不會翻譯它。", attack_note: "編號經過核對，對應關係是模型的判讀", valid_id: "編號有效", unknown_id: "查無此編號", fn_ok: "函式存在", fn_missing: "查無此函式",
   why_address_not_seen: "位址沒有出現在任何工具輸出中", why_port_not_seen: "埠號沒有出現在工具輸出中", why_not_seen: "沒有出現在任何工具輸出中", why_no_function: "樣本裡沒有這個函式", why_no_technique: "MITRE ATT&CK 沒有這個編號", why_nothing_checked: "報告裡沒有任何可以驗證的項目", why_bad_address: "位址要寫成單純的 IP 或網域，埠號另外填", why_bad_shape: "這個欄位的格式不符合要求，內容已略過", why_rule_compile: "規則無法編譯", why_rule_slow: "規則沒有在時限內掃完，無法確認不會誤判", why_rule_no_match: "規則沒有命中樣本", why_rule_false_positive: "規則誤判了乾淨檔案",
   sha_ph: "貼上 MalwareBazaar 的 SHA256", sha_ph_nokey: "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY", download: "下載並分析", bad_sha: "SHA256 是 64 個十六進位字元。",
   h_runs: "過去的分析", runs_hint: "點一列重播", speed_label: "重播速度", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
@@ -273,7 +273,7 @@ en: {
   h_net: "Network indicators", role_c2: "C2", role_scan_receiver: "Report to", role_decoy: "Decoy", h_enc: "How the config is protected", h_creds_r: "Built-in user names and passwords", h_strings_r: "Other decoded strings", all_ok: "all {0} verified", some_bad: "{1} of {0} unverified, struck out",
   h_attacks: "Attack methods", h_diff: "Differences from stock Mirai", h_yara: "Detection rule", verified: "verified", unverified: "unverified", rule_untested: "not tested", tally: "checks passed. One cell per check.",
   fb_title: "The model did not hand in a report", fb_text: "What follows is what the deterministic extractor found on its own. No model has interpreted it.", fb_none: "No config table found",
-  ck_c2: "C2", ck_scan_receiver: "Report address", ck_decoy: "Decoy address", ck_credential: "Credential", ck_string: "String", ck_function: "Function address", ck_rule: "Detection rule", ck_report: "Report format", ck_technique: "ATT&CK technique", ck_text: "Report text", export_stix: "Export STIX 2.1", print: "Print / PDF", sheet_title: "Analysis report", k_run: "Run", written_other: "The model wrote the text of this report in Chinese. The report language is chosen before a run starts, and switching the interface does not translate it.", attack_note: "IDs are checked; the mapping is the model's reading", valid_id: "valid ID", unknown_id: "unknown ID",
+  ck_c2: "C2", ck_scan_receiver: "Report address", ck_decoy: "Decoy address", ck_credential: "Credential", ck_string: "String", ck_function: "Function address", ck_rule: "Detection rule", ck_report: "Report format", ck_technique: "ATT&CK technique", ck_text: "Report text", export_stix: "Export STIX 2.1", print: "Print / PDF", sheet_title: "Analysis report", k_run: "Run", written_other: "The model wrote the text of this report in Chinese. The report language is chosen before a run starts, and switching the interface does not translate it.", attack_note: "IDs are checked; the mapping is the model's reading", valid_id: "valid ID", unknown_id: "unknown ID", fn_ok: "function exists", fn_missing: "no such function",
   why_address_not_seen: "the address is in no tool output", why_port_not_seen: "the port is in no tool output", why_not_seen: "it is in no tool output", why_no_function: "the sample has no such function", why_no_technique: "MITRE ATT&CK has no technique with this ID", why_nothing_checked: "the report holds nothing that can be checked", why_bad_address: "the address must be a bare IP or host name, with the port given separately", why_bad_shape: "this field was not in the expected shape and was left out", why_rule_compile: "the rule does not compile", why_rule_slow: "the rule did not finish scanning in time, so false positives could not be ruled out", why_rule_no_match: "the rule does not match the sample", why_rule_false_positive: "the rule matches clean files",
   sha_ph: "Paste a SHA256 from MalwareBazaar", sha_ph_nokey: "Set ABUSE_CH_AUTH_KEY in .env to download by SHA256", download: "Download and analyse", bad_sha: "A SHA256 is 64 hexadecimal characters.",
   h_runs: "Past analyses", runs_hint: "Click a row to replay it", speed_label: "Replay speed", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
@@ -578,9 +578,8 @@ function renderReport() {
   }
   if (!S.report) { root.append(el("p", "empty", t("report_empty"))); return; }
   const r = S.report.report || {}, all = objs((S.report.verification || {}).checks);
-  // Two items can show the same value (and long ones are compared by their first 200 characters): if either failed, both show as failed.
-  const checks = new Map(); for (const c of all) { const k = checkKind(c) + "|" + str(c.value); if (!checks.has(k) || !c.ok) checks.set(k, c); }
-  const look = (kind, value) => checks.get(kind + "|" + str(value).slice(0, 200));
+  // Each check names the report item it is about, as "field/index". An item that has no check of its own was not checked.
+  const placed = new Map(all.filter((c) => typeof c.at === "string").map((c) => [c.at, c])), look = (path) => placed.get(path);
   const mark = (c) => c && c.ok ? ["yes", t("verified")] : ["no", t("unverified")];
   const finding = (role, value, cls, c, why, unchecked) => {
     const d = el("div", "find " + cls), top = el("div", "top"), val = el("span", "val"), m = unchecked ? ["", ""] : mark(c); val.append(el("span", null, value));
@@ -593,21 +592,26 @@ function renderReport() {
   if (S.lang && S.lang !== lang) root.append(el("p", "aside", t("written_other")));
   const nets = [];
   for (const [kind, key] of [["c2", "c2"], ["scan_receiver", "scan_receiver"], ["decoy", "decoy_addresses"]])
-    for (const ep of objs(r[key])) { const shown = ep.port ? str(ep.address) + ":" + str(ep.port) : ep.address; nets.push(finding(t("role_" + kind), shown, kind === "decoy" ? "decoy" : "net", look(kind, shown), ep.evidence)); }
+    arr(r[key]).forEach((ep, i) => { if (!ep || typeof ep !== "object") return; const shown = ep.port ? str(ep.address) + ":" + str(ep.port) : ep.address; nets.push(finding(t("role_" + kind), shown, kind === "decoy" ? "decoy" : "net", look(key + "/" + i), ep.evidence)); });
   if (nets.length) root.append(h3(t("h_net")), ...nets);
   if (r.encryption) root.append(h3(t("h_enc")), el("div", "line", r.encryption));
   for (const [title, kind, key] of [["h_creds_r", "credential", "credential_strings"], ["h_strings_r", "string", "notable_strings"]]) {
     const list = arr(r[key]); if (!list.length) continue;
     const box = el("div", "creds"); let bad = 0;
-    for (const s of list) { const c = look(kind, s); if (c && c.ok) box.append(el("span", null, s)); else { bad++; box.append(el("s", null, s)); } }
+    list.forEach((s, i) => { const c = look(key + "/" + i); if (c && c.ok) box.append(el("span", null, s)); else { bad++; box.append(el("s", null, s)); } });
     root.append(h3(t(title), bad ? t("some_bad", list.length, bad) : t("all_ok", list.length)), box);
   }
-  if (objs(r.attack_methods).length) root.append(h3(t("h_attacks")), ...objs(r.attack_methods).map((m) => finding(m.function || "", m.name, "method", m.function ? look("function", m.function) : null, m.evidence, !m.function)));
+  // What was checked of an attack method is that the function it cites exists, and the mark says no more than that.
+  if (objs(r.attack_methods).length) root.append(h3(t("h_attacks")), ...arr(r.attack_methods).map((m, i) => {
+    if (!m || typeof m !== "object") return null;
+    const c = m.function ? look("attack_methods/" + i) : null, row = finding(m.function || "", m.name, "method", c, m.evidence, !m.function);
+    if (m.function) row.querySelector(".top").lastChild.textContent = t(c && c.ok ? "fn_ok" : "fn_missing"); return row; }).filter(Boolean));
+  const firstWith = (id) => arr(r.mitre_attack).findIndex((x) => x && x.id === id);      // an id listed twice is checked once, where it first stands
   if (objs(r.mitre_attack).length) root.append(h3("MITRE ATT&CK", t("attack_note")), ...objs(r.mitre_attack).map((m) => {
-    const c = look("technique", m.id), row = finding(m.id, m.name || m.id, "method", c, m.evidence);
+    const c = look("mitre_attack/" + firstWith(m.id)), row = finding(m.id, m.name || m.id, "method", c, m.evidence);
     row.querySelector(".top").lastChild.textContent = t(c && c.ok ? "valid_id" : "unknown_id"); return row; }));
   if (arr(r.differences_from_stock_mirai).length) { const ul = el("ul", "plain"); for (const d of arr(r.differences_from_stock_mirai)) ul.append(el("li", null, d)); root.append(h3(t("h_diff")), ul); }
-  if (r.yara_rule) { const c = all.find((x) => checkKind(x) === "rule"); root.append(h3(t("h_yara")), el("div", "line " + (c && c.ok ? "yes" : "no"), c && c.ok ? (c.clean != null ? t("dg_rule_ok", c.clean) : c.value) : c ? whyText(c) : t("rule_untested")), codeBlock(r.yara_rule, Y_TOKEN)); }
+  if (r.yara_rule) { const c = look("yara_rule"); root.append(h3(t("h_yara")), el("div", "line " + (c && c.ok ? "yes" : "no"), c && c.ok ? (c.clean != null ? t("dg_rule_ok", c.clean) : c.value) : c ? whyText(c) : t("rule_untested")), codeBlock(r.yara_rule, Y_TOKEN)); }
   const passed = all.filter((c) => c.ok).length, tally = el("div", "tally"), big = el("b", null, String(passed)), cells = el("div", "cells");
   big.append(el("i", null, " / " + all.length)); for (const c of all) cells.append(el("i", c.ok ? null : "no"));
   tally.append(big, cells, el("span", null, t("tally"))); root.append(tally);
