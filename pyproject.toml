@@ -1,0 +1,32 @@
+[project]
+name = "perseus"
+version = "0.1.0"
+description = "A language model analyses Mirai malware; every indicator it reports is checked against the sample"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+# What the app imports. The images install exact versions of it and of all it depends on from
+# docker/requirements.txt; the worker's one package, yara-python, comes from Kali's apt.
+dependencies = ["openai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/worker", "tests/app"]
+pythonpath = ["."]
+# No cache: the containers have read-only roots. Left to itself, pytest runs the tests that need
+# nothing but Python. The two images set PYTEST_ADDOPTS, so that in the worker container the tests
+# marked `worker` run too, and in the app container those marked `e2e`.
+addopts = ["-p", "no:cacheprovider", "--strict-markers", "-m", "not worker and not e2e"]
+markers = [
+    "worker: needs the worker container, its tools (Ghidra, 7-Zip, UPX, YARA) and its confinement",
+    "e2e: needs both containers running and the benign fixtures in the inbox; run from the app container",
+]
+
+[tool.ruff]
+required-version = "==0.17.8"
+line-length = 120
+target-version = "py313"
+# Left as they are: the generators the benign fixtures were built from.
+extend-exclude = ["tests/fixture"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]

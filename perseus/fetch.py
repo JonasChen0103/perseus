@@ -3,13 +3,14 @@
 This process has network access, so it never decrypts or parses a sample: the zip is written as-is
 and only the worker (no network) opens it.
 """
+
 from __future__ import annotations
 
 import json
 import os
 import re
-from pathlib import Path
 from http.client import HTTPException
+from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -27,12 +28,13 @@ def _post(fields: dict) -> bytes:
     key = os.environ.get("ABUSE_CH_AUTH_KEY", "")
     if not key:
         raise FetchError("ABUSE_CH_AUTH_KEY is not set in .env (free key from https://auth.abuse.ch/)")
-    req = Request(API, data=urlencode(fields).encode(),
-                  headers={"Auth-Key": key, "User-Agent": "perseus-static-analysis"})
+    req = Request(
+        API, data=urlencode(fields).encode(), headers={"Auth-Key": key, "User-Agent": "perseus-static-analysis"}
+    )
     try:
         with urlopen(req, timeout=120) as r:
             return r.read(MAX_ZIP + 1)
-    except (OSError, HTTPException) as e:       # URLError and timeouts are both OSError
+    except (OSError, HTTPException) as e:  # URLError and timeouts are both OSError
         raise FetchError(f"MalwareBazaar request failed: {type(e).__name__}: {e}") from e
 
 
@@ -63,7 +65,7 @@ def download(sha256: str) -> str:
     if not body.startswith(b"PK"):
         raise FetchError(f"MalwareBazaar: {str(_reply(body).get('query_status', 'unknown error'))[:200]}")
     tmp = INBOX / (name + ".part")
-    tmp.unlink(missing_ok=True)     # left behind, read-only, by a download that was cut short
+    tmp.unlink(missing_ok=True)  # left behind, read-only, by a download that was cut short
     tmp.write_bytes(body)
     os.chmod(tmp, 0o444)
     tmp.rename(INBOX / name)
@@ -79,8 +81,17 @@ def recent(signature: str = "Mirai", limit: int = 30) -> list[dict]:
     rows = data.get("data")
     # first_seen is shown as text; a reply may hold any JSON value there. A row whose hash is not
     # one is left out: it cannot be downloaded, and it would be written into the census table as it is.
-    return [{"sha256": d["sha256_hash"], "first_seen": str(d.get("first_seen") or ""), "size": d.get("file_size"),
-             "signature": d.get("signature"), "tags": d.get("tags") or []}
-            for d in (rows if isinstance(rows, list) else [])
-            if isinstance(d, dict) and d.get("file_type") == "elf" and isinstance(d.get("sha256_hash"), str)
-            and _SHA.fullmatch(d["sha256_hash"].lower())][:limit]
+    return [
+        {
+            "sha256": d["sha256_hash"],
+            "first_seen": str(d.get("first_seen") or ""),
+            "size": d.get("file_size"),
+            "signature": d.get("signature"),
+            "tags": d.get("tags") or [],
+        }
+        for d in (rows if isinstance(rows, list) else [])
+        if isinstance(d, dict)
+        and d.get("file_type") == "elf"
+        and isinstance(d.get("sha256_hash"), str)
+        and _SHA.fullmatch(d["sha256_hash"].lower())
+    ][:limit]

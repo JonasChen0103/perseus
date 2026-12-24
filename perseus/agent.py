@@ -1,4 +1,5 @@
 """The analysis loop: the model reads the playbook, calls read-only tools, and hands in a report."""
+
 from __future__ import annotations
 
 import json
@@ -41,7 +42,7 @@ you are unsure.
 
 def _skill_text() -> str:
     body = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    if body.startswith("---"):                      # drop the YAML front matter
+    if body.startswith("---"):  # drop the YAML front matter
         body = body.split("---", 2)[2]
     return body.strip() + "\n\n" + (SKILL_DIR / "reference.md").read_text(encoding="utf-8").strip()
 
@@ -68,27 +69,30 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
         {"role": "system", "content": PREAMBLE.format(language=language) + _skill_text()},
         {"role": "user", "content": "Analyse this sample.\nIntake result: " + json.dumps(meta, ensure_ascii=False)},
     ]
-    evidence: dict = {"strings": [], "code": [], "ports": []}      # sample content seen so far, untrimmed
+    evidence: dict = {"strings": [], "code": [], "ports": []}  # sample content seen so far, untrimmed
     submits = nudges = made = 0
 
     for step in range(1, MAX_STEPS + 1):
         _shrink(messages)
         msg, reasoning, stats = llm.chat(messages, schema, session=session)
         messages.append(msg)
-        emit({"type": "say", "step": step, "text": msg.get("content") or "",
-              "thinking": reasoning[-1500:], **stats})
+        emit({"type": "say", "step": step, "text": msg.get("content") or "", "thinking": reasoning[-1500:], **stats})
 
         calls = msg.get("tool_calls") or []
         if not calls:
             nudges += 1
             if nudges > 2:
                 break
-            messages.append({"role": "user", "content":
-                             "Continue with a tool call. When you have enough evidence, call submit_report."})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Continue with a tool call. When you have enough evidence, call submit_report.",
+                }
+            )
             continue
 
         final = None
-        for tc in calls[:MAX_CALLS - made]:
+        for tc in calls[: MAX_CALLS - made]:
             name = tc["function"]["name"]
             try:
                 args = json.loads(tc["function"]["arguments"] or "{}")
@@ -98,7 +102,7 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
                 # a number has no place in a tool call, and written to the event log as it is, it
                 # would make the log unreadable for the viewer.
                 json.dumps(args, allow_nan=False)
-            except (ValueError, RecursionError):        # not JSON, or JSON nested too deep to parse
+            except (ValueError, RecursionError):  # not JSON, or JSON nested too deep to parse
                 args, bad = {}, True
             else:
                 bad = False
@@ -106,17 +110,32 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
             # JSON text. The viewer shows arguments as text, and a model can build an object that
             # breaks a page which turns it into text. The tools and the verification below get the
             # arguments as they were sent.
-            emit({"type": "tool_call", "step": step, "name": name, "why": str(args.get("why", ""))[:300],
-                  "args": {k: v if v is None or isinstance(v, (str, int, float)) else json.dumps(v, ensure_ascii=False)
-                           for k, v in args.items() if k != "why"}})
+            emit(
+                {
+                    "type": "tool_call",
+                    "step": step,
+                    "name": name,
+                    "why": str(args.get("why", ""))[:300],
+                    "args": {
+                        k: v if v is None or isinstance(v, (str, int, float)) else json.dumps(v, ensure_ascii=False)
+                        for k, v in args.items()
+                        if k != "why"
+                    },
+                }
+            )
 
             if bad:
-                ok, content = False, ("ERROR: the tool arguments were not valid JSON, or held a number "
-                                      "that is not finite. Call the tool again.")
+                ok, content = (
+                    False,
+                    (
+                        "ERROR: the tool arguments were not valid JSON, or held a number "
+                        "that is not finite. Call the tool again."
+                    ),
+                )
             elif name == "submit_report":
                 submits += 1
                 result = verify.verify(args, evidence, sha256)
-                report = result.pop("report")           # in the schema's shape, whatever the model sent
+                report = result.pop("report")  # in the schema's shape, whatever the model sent
                 emit({"type": "verify", "step": step, "attempt": submits, **result})
                 if result["ok"] or submits >= 3:
                     final = {"report": report, "verification": result}
@@ -131,6 +150,6 @@ def run(sha256: str, meta: dict, emit, session: str = "", lang: str = "zh") -> d
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": content})
 
         made += len(calls)
-        if final or made >= MAX_CALLS:      # out of calls: the rest of this turn's are not run
+        if final or made >= MAX_CALLS:  # out of calls: the rest of this turn's are not run
             return final
     return None

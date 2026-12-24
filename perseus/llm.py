@@ -5,6 +5,7 @@ Configured only through the environment:
   PERSEUS_API_KEY    key or token for that endpoint
   PERSEUS_MODEL      model name as that endpoint lists it
 """
+
 from __future__ import annotations
 
 import json
@@ -23,12 +24,16 @@ def config() -> dict:
     base, model = os.environ.get("PERSEUS_BASE_URL", ""), os.environ.get("PERSEUS_MODEL", "")
     if not base or not model:
         raise LLMError("PERSEUS_BASE_URL and PERSEUS_MODEL are not set (see .env.example)")
-    return {"base_url": base, "model": model, "api_key": os.environ.get("PERSEUS_API_KEY") or "none",
-            "host": urlparse(base).hostname or base}
+    return {
+        "base_url": base,
+        "model": model,
+        "api_key": os.environ.get("PERSEUS_API_KEY") or "none",
+        "host": urlparse(base).hostname or base,
+    }
 
 
-_usage_ok = True   # flips off if the endpoint rejects stream_options
-USER_AGENT = "perseus/0.1"   # say who we are instead of a generic SDK name; some gateways ask for it
+_usage_ok = True  # flips off if the endpoint rejects stream_options
+USER_AGENT = "perseus/0.1"  # say who we are instead of a generic SDK name; some gateways ask for it
 
 
 def _session_header(host: str) -> str:
@@ -44,14 +49,15 @@ def chat(messages: list[dict], tools: list[dict], on_text=None, session: str = "
     headers = {"User-Agent": USER_AGENT}
     if session and (name := _session_header(c["host"])):
         headers[name] = "ses_" + "".join(ch for ch in session if ch.isalnum())
-    client = openai.OpenAI(base_url=c["base_url"], api_key=c["api_key"], timeout=600, max_retries=1,
-                           default_headers=headers)
+    client = openai.OpenAI(
+        base_url=c["base_url"], api_key=c["api_key"], timeout=600, max_retries=1, default_headers=headers
+    )
     kwargs = dict(model=c["model"], messages=messages, tools=tools, stream=True)
     if (temp := os.environ.get("PERSEUS_TEMPERATURE", "0.2")) != "":
         kwargs["temperature"] = float(temp)
-    if limit := os.environ.get("PERSEUS_MAX_TOKENS"):     # unset: the endpoint's own default
+    if limit := os.environ.get("PERSEUS_MAX_TOKENS"):  # unset: the endpoint's own default
         kwargs["max_tokens"] = int(limit)
-    if extra := os.environ.get("PERSEUS_EXTRA_BODY"):     # provider-specific knobs, as JSON
+    if extra := os.environ.get("PERSEUS_EXTRA_BODY"):  # provider-specific knobs, as JSON
         try:
             kwargs["extra_body"] = json.loads(extra)
         except ValueError as e:
@@ -67,11 +73,12 @@ def chat(messages: list[dict], tools: list[dict], on_text=None, session: str = "
     try:
         try:
             stream = client.chat.completions.create(
-                **kwargs, **({"stream_options": {"include_usage": True}} if _usage_ok else {}))
+                **kwargs, **({"stream_options": {"include_usage": True}} if _usage_ok else {})
+            )
         except openai.BadRequestError:
             if not _usage_ok:
                 raise
-            _usage_ok = False                      # endpoint does not know stream_options
+            _usage_ok = False  # endpoint does not know stream_options
             stream = client.chat.completions.create(**kwargs)
         # Streaming keeps bytes flowing, which matters behind Cloudflare's ~100 s idle limit.
         for chunk in stream:
@@ -101,9 +108,13 @@ def chat(messages: list[dict], tools: list[dict], on_text=None, session: str = "
     msg: dict = {"role": "assistant", "content": "".join(text) or None}
     if calls:
         msg["tool_calls"] = [
-            {"id": s["id"] or f"call_{i}", "type": "function",
-             "function": {"name": s["name"], "arguments": s["arguments"] or "{}"}}
-            for i, s in sorted(calls.items())]
+            {
+                "id": s["id"] or f"call_{i}",
+                "type": "function",
+                "function": {"name": s["name"], "arguments": s["arguments"] or "{}"},
+            }
+            for i, s in sorted(calls.items())
+        ]
     reasoning = "".join(think)
     # DeepSeek's thinking mode rejects (HTTP 400) a tool conversation whose earlier assistant turns
     # lack their reasoning_content, so it is sent back unless switched off.
@@ -111,8 +122,12 @@ def chat(messages: list[dict], tools: list[dict], on_text=None, session: str = "
         msg["reasoning_content"] = reasoning
 
     gen = max(time.time() - (first or t0), 0.2)
-    out_tokens = getattr(usage, "completion_tokens", None) or chunks   # ~1 token per chunk
-    stats = {"seconds": round(time.time() - t0, 1), "ttft": round((first or time.time()) - t0, 1),
-             "out_tokens": out_tokens, "tok_s": round(out_tokens / gen, 1),
-             "in_tokens": getattr(usage, "prompt_tokens", None)}
+    out_tokens = getattr(usage, "completion_tokens", None) or chunks  # ~1 token per chunk
+    stats = {
+        "seconds": round(time.time() - t0, 1),
+        "ttft": round((first or time.time()) - t0, 1),
+        "out_tokens": out_tokens,
+        "tok_s": round(out_tokens / gen, 1),
+        "in_tokens": getattr(usage, "prompt_tokens", None),
+    }
     return msg, reasoning, stats
