@@ -336,6 +336,14 @@ Known limits:
   more than 200 MB, is refused.
 - A YARA rule has two minutes in all to scan the sample and the clean binaries. One that does not
   finish is rejected, since it was not shown to be free of false positives.
+- A YARA rule is tested for what it does, and its text is the model's. One alternative of its
+  condition matching the sample is enough to pass, so a rule can carry further strings or
+  conditions that the sample does not contain and that would match unrelated files. The clean
+  binaries are all Linux executables. Host names in the rule text are not checked. Read a rule
+  before deploying it.
+- For a packed sample the rule is tested against the unpacked image. A rule written from the
+  configuration table does not match the packed file as it was submitted, and that file is the one
+  the STIX export names by its SHA-256.
 - Verification proves that a value is present in the binary. It does not prove the role the model
   assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role
   assignments as the model's reading of the code and check the cited function.
