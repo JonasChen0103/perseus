@@ -3,6 +3,7 @@ and the logs it has to read without failing."""
 
 import io
 import os
+import re
 import sys
 
 import pytest
@@ -56,6 +57,15 @@ def test_request_with_a_foreign_host_header_is_refused(host):
 def test_headers_do_not_name_python_and_carry_the_policy():
     head = get("/")[1]
     assert "Python" not in head and "base-uri 'none'" in head and "form-action 'none'" in head, head
+    assert "default-src 'self'" in head and "unsafe-inline" not in head, head  # no inline script or style runs
+
+
+def test_the_page_brings_no_inline_script_or_style():
+    """The policy above would stop them, and the page would stay empty."""
+    page = get("/")[2].decode("utf-8")
+    inline = re.search(r"<style|<script(?![^>]*\bsrc=)|\sstyle=|\son[a-z]+=", page)
+    assert not inline, f"inline script or style in the page: {inline.group(0)}"
+    assert '<script type="module" src="/static/js/main.js">' in page
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="a file name that is not UTF-8")
