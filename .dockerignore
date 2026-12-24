@@ -4,5 +4,6 @@
 .git
 runs
 PLAN.md
+docs
 **/*.zip
 **/__pycache__

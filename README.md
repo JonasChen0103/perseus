@@ -1,6 +1,8 @@
-# Perseus
+<p align="center">
+  <img src="docs/banner.png" alt="Perseus. A language model analyses Mirai malware. Every indicator it reports is checked against the sample." width="100%">
+</p>
 
-**English** | [繁體中文](README.zh-TW.md)
+<p align="center"><strong>English</strong> | <a href="README.zh-TW.md">繁體中文</a></p>
 
 Perseus is a static-analysis workstation for Linux malware of the Mirai family. You give it a
 sample. It unpacks and decompiles the sample in an isolated container, lets a language model
@@ -12,6 +14,36 @@ including LM Studio and Ollama.
 
 Perseus in the myth looked at Medusa only in the reflection on his shield. This tool never runs a
 sample. It reads the decompiled code.
+
+<p align="center">
+  <img src="docs/screenshots/report.png" alt="A finished run: the steps the model took, the verification of its report, and the report" width="100%">
+</p>
+
+## Screenshots
+
+The run shown is of the benign test fixture described under [Quick start](#quick-start).
+
+**Start page.** The samples in quarantine, each with a fingerprint of its bytes, the past runs,
+and the isolation checks of the analysis container.
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Start page with the sample list, past runs and isolation checks" width="100%">
+</p>
+
+**During a run.** On the left every step the model took and why. In the middle what the tool
+returned for the selected step, here the decompiled function that fills the config table. The strip
+at the top is the sample's bytes, with a mark wherever the model has read.
+
+<p align="center">
+  <img src="docs/screenshots/analysis.png" alt="A run with a decompiled function in the evidence pane" width="100%">
+</p>
+
+**The report.** Each indicator carries a mark saying whether it was found in what the tools
+returned. The middle pane lists every check of the submitted report.
+
+<p align="center">
+  <img src="docs/screenshots/report.png" alt="The report pane with verification marks beside each indicator" width="100%">
+</p>
 
 ## What a run looks like
 
@@ -178,8 +210,19 @@ After editing `.env`, run `docker compose up -d`.
 
 **Viewer.** The start page lists the samples in quarantine and past runs. Click a sample to
 analyse it, or paste a SHA256 to download it from MalwareBazaar first. Click a past run to replay
-it. The interface switches between Traditional Chinese and English at any time. The language the
-model writes the report in is chosen before a run starts.
+it. A replay can be paused, started again from the beginning, and played at 1, 4 or 16 times the
+recorded speed. The interface switches between Traditional Chinese and English at any time. The language the
+model writes the report in is chosen before a run starts. Switching the interface afterwards does
+not translate what the model wrote, and the report says so.
+
+**A sample of your own.** Put it in a zip protected with the password `infected`, with nothing else
+in the archive, and copy that into quarantine. It then appears in the sample list on the start
+page, and a click starts the analysis. A sample you received as such a zip can be copied as it is.
+
+```bash
+7z a -tzip -pinfected sample.zip <sample file>
+docker compose cp sample.zip app:/inbox/
+```
 
 **Command line.**
 
@@ -224,6 +267,10 @@ indicator, an attack pattern for each technique, a note holding the credential s
 relationships between them and a report object that ties them together. Only items that passed
 verification are exported, and decoy addresses are left out. Bundles from a fixture run and from a
 real sample pass the OASIS `stix2-validator` in strict mode and load in the `stix2` library.
+
+"Print / PDF" beside it opens the browser's print dialog with the report laid out for paper. The
+sample's name and SHA-256, the model and the run stand at the top, and the report follows with its
+verification marks. Choose "Save as PDF" in the dialog to get a file.
 
 ## Tools the model can call
 

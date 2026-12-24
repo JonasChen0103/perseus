@@ -1,12 +1,40 @@
-# Perseus
+<p align="center">
+  <img src="docs/banner.png" alt="Perseus：把 Mirai 樣本交給語言模型分析，報告裡的指標都要在樣本裡查得到" width="100%">
+</p>
 
-[English](README.md) | **繁體中文**
+<p align="center"><a href="README.md">English</a> | <strong>繁體中文</strong></p>
 
 Perseus 是針對 Mirai 家族 Linux 惡意程式的靜態分析工作站。給它一個樣本，它會在隔離的容器裡脫殼、反編譯，再讓語言模型透過一小組唯讀工具調查，最後產出一份報告，報告裡的每個指標都和工具實際回傳的內容核對過。
 
 它是為自架的開放權重模型設計的，任何 OpenAI 相容的端點都能用，包括 LM Studio 和 Ollama。
 
 名稱取自希臘神話：Perseus 只從盾牌上的倒影看梅杜莎，這個工具也從不執行樣本，只讀它的反編譯碼。
+
+<p align="center">
+  <img src="docs/screenshots/report.zh-TW.png" alt="一次完成的分析：模型走過的步驟、報告的驗證結果，以及報告本身" width="100%">
+</p>
+
+## 畫面截圖
+
+截圖裡分析的是[快速開始](#快速開始)提到的無害測試樣本。
+
+**首頁**：隔離區裡的樣本，每個樣本附一條位元組指紋，另外有過去的分析，以及分析容器的隔離檢查。
+
+<p align="center">
+  <img src="docs/screenshots/home.zh-TW.png" alt="首頁：樣本清單、過去的分析和隔離檢查" width="100%">
+</p>
+
+**分析過程**：左邊是模型走的每一步和理由，中間是選中那一步工具實際回傳的內容，這裡是填設定表的函式的反編譯碼，上方那一條是樣本的位元組分佈，模型讀過的位置都有標記。
+
+<p align="center">
+  <img src="docs/screenshots/analysis.zh-TW.png" alt="分析過程：證據欄顯示反編譯出來的函式" width="100%">
+</p>
+
+**報告**：每個指標旁邊都標明它有沒有出現在工具回傳的內容裡，中間那一欄列出這份報告的每一項檢查。
+
+<p align="center">
+  <img src="docs/screenshots/report.zh-TW.png" alt="報告欄：每個指標旁邊的驗證標記" width="100%">
+</p>
 
 ## 一次分析的過程
 
@@ -126,7 +154,14 @@ docker run --rm -v perseus_inbox:/out perseus-fixture
 
 ## 使用方式
 
-**網頁介面**：首頁列出隔離區裡的樣本和過去的分析。點一個樣本就開始分析，也可以貼上 SHA256，先從 MalwareBazaar 下載再分析；點一筆過去的分析則會重播。介面隨時可以在繁體中文和英文之間切換，報告要用哪種語言寫，則要在分析開始前選定。
+**網頁介面**：首頁列出隔離區裡的樣本和過去的分析。點一個樣本就開始分析，也可以貼上 SHA256，先從 MalwareBazaar 下載再分析；點一筆過去的分析則會重播，重播時可以暫停、從頭再播，速度有 1、4、16 倍三種。介面隨時可以在繁體中文和英文之間切換，報告要用哪種語言寫，則要在分析開始前選定；之後切換介面語言不會翻譯模型寫的內容，報告上會註明。
+
+**分析自己手上的樣本**：把樣本包成密碼為 `infected` 的 zip，裡面只放那一個檔案，再複製進隔離區。它會出現在首頁的樣本清單裡，點一下就開始分析。從別處取得的樣本如果本來就是這種 zip，直接複製即可：
+
+```bash
+7z a -tzip -pinfected sample.zip <樣本檔>
+docker compose cp sample.zip app:/inbox/
+```
 
 **命令列**：
 
@@ -160,6 +195,8 @@ docker compose exec worker python3 -m perseus.worker demo
 模型會把分析結果對應到 MITRE ATT&CK Enterprise 的技術。Perseus 會拿每個編號和 MITRE 公布的清單（20.2 版）核對，畫面上顯示的也是 MITRE 的正式名稱；至於這項技術是否符合樣本的行為，和位址的角色一樣，屬於模型的判讀。
 
 報告欄右上角的「匯出 STIX 2.1」會把這次分析輸出成 STIX 2.1 bundle，內容包括帶 SHA-256 的檔案物件、惡意程式物件、每個通過驗證的 C2 和回報位址各一個指標、作為指標的 YARA 規則、每項技術各一個 attack pattern、記錄帳密字串的 note、它們之間的關聯，以及把全部串起來的 report 物件。只有通過驗證的項目會被匯出，誘餌位址不會。測試樣本和真實樣本的匯出結果都通過 OASIS `stix2-validator` 的嚴格模式檢查，也能被 `stix2` 函式庫讀入。
+
+旁邊的「列印 / PDF」會開啟瀏覽器的列印對話框，把報告排成適合紙本的版面：最上面是樣本名稱、SHA-256、使用的模型和分析編號，接著是帶驗證標記的報告，在對話框裡選「另存為 PDF」就能得到檔案。
 
 ## 模型能呼叫的工具
 
