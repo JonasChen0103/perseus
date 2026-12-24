@@ -84,19 +84,28 @@ app 容器（有網路）                          worker 容器（沒有網路�
 
 | 路徑 | 用途 |
 |---|---|
-| `perseus/worker.py` | worker 裡的工具伺服器，唯一會讀樣本位元組的程式 |
-| `perseus/intake.py` | ELF 辨識、UPX 脫殼、修復被改過的 UPX header |
-| `perseus/mirai.py` | 確定性的設定表抽取（單一位元組 XOR 暴力搜尋） |
+| `perseus/worker/` | worker 這一側，唯一會讀樣本位元組的程式，一個模組負責一件事： |
+| `perseus/worker/server.py`、`tools.py` | worker 裡的 socket 伺服器，以及每個工具各一個處理函式 |
+| `perseus/worker/storage.py`、`isolation.py` | 樣本存放時的格式，以及隔離條件的檢查 |
+| `perseus/worker/intake.py` | 從隔離區接收樣本：ELF 辨識、UPX 脫殼、修復被改過的 UPX header |
+| `perseus/worker/ghidra.py`、`dump.py` | 執行 Ghidra headless，以及工具讀取的分析結果 |
+| `perseus/worker/mirai.py` | 確定性的設定表抽取（單一位元組 XOR 暴力搜尋） |
+| `perseus/worker/indicators.py`、`rules.py` | 設定表以外的位址，以及 YARA 規則的測試 |
 | `ghidra_scripts/DumpProgram.java` | Ghidra headless 匯出腳本 |
 | `perseus/agent.py`、`tools.py`、`llm.py` | 執行迴圈、工具定義、OpenAI 相容的模型用戶端 |
 | `perseus/verify.py` | 報告驗證 |
 | `perseus/stix.py` | 把完成的分析匯出成 STIX 2.1 |
 | `perseus/attack.json` | MITRE ATT&CK 的技術編號和名稱，用來核對報告引用的編號 |
-| `perseus/pipeline.py` | 從樣本到報告的一次分析，過程寫成事件紀錄 |
-| `perseus/web.py`、`viewer.html` | 網頁後端（只用標準函式庫）和單頁的網頁介面 |
+| `perseus/pipeline.py`、`events.py` | 從樣本到報告的一次分析，以及記錄過程的事件紀錄 |
+| `perseus/web.py` | 網頁後端，只用標準函式庫 |
+| `perseus/static/` | 單頁的網頁介面：`index.html`、`viewer.css`，以及 `js/` 底下的 ES 模組，每個畫面區塊和每項職責各一個，不需要建置步驟 |
 | `perseus/fetch.py`、`census.py` | MalwareBazaar 下載，以及只跑確定性階段的批次普查 |
+| `perseus/client.py` | 連到 worker socket 的用戶端，也可以當指令用，手動呼叫一個工具 |
 | `skills/mirai/` | 分析手冊和原版 Mirai 對照 |
+| `tests/worker/`、`tests/app/`、`tests/viewer/` | 兩側各自的測試和網頁介面的測試，見[測試](#測試) |
 | `tests/fixture/` | 產生無害測試檔的程式，測試檔只模仿 Mirai 的設定結構 |
+
+兩個映像檔各自只帶自己那一側的程式：worker 映像檔帶 `perseus/worker/`，app 映像檔帶 `perseus/` 底下其餘的部分。
 
 每次分析都記錄在 `runs/<id>/events.jsonl`，一行一個 JSON 物件，網頁介面可以即時跟著顯示，也可以事後重播。事件只帶資料和代碼，不帶顯示用的文字，所以同一次分析可以用任一種語言呈現。
 
@@ -166,9 +175,6 @@ docker compose cp sample.zip app:/inbox/
 **命令列**：
 
 ```bash
-# 端到端自我測試，用照稿演出的假模型：worker、Ghidra、工具、驗證
-docker compose exec app python3 -m perseus.selftest
-
 # 跑一次分析；第二個參數是報告語言，zh 或 en
 docker compose exec app python3 -m perseus.pipeline fixture-x64 zh
 
@@ -178,15 +184,42 @@ docker compose exec app python3 -m perseus.census Mirai 30
 # 把完成的分析匯出成 STIX 2.1
 docker compose exec -T app python3 -m perseus.stix <run id> > report.stix.json
 
-# 直接呼叫 worker 的工具
-docker compose exec worker python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
-docker compose exec worker python3 -m perseus.client isolation
-
-# worker 這一側的自我檢查：存放格式、前處理的上限、規則和 Ghidra 的時限
-docker compose exec worker python3 -m perseus.worker demo
+# 直接呼叫 worker 的工具；用戶端屬於 app 這一側，所以從 app 容器執行
+docker compose exec app python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
+docker compose exec app python3 -m perseus.client isolation
 ```
 
 在 Windows 的 Git Bash 裡要先執行 `export MSYS_NO_PATHCONV=1`，以 `/` 開頭的路徑才不會被改寫。
+
+## 測試
+
+測試用 pytest 執行，依需要的環境分成三種，每一種各有一道指令：
+
+```bash
+# 只需要 Python 的測試：在 checkout 下來的目錄裡執行，套件和 app 映像檔用的一樣
+python -m pip install --no-deps -r docker/requirements.txt
+python -m pytest
+
+# worker 這一側：存放格式、隔離檢查、前處理的上限、規則和 Ghidra 的時限
+# 需要 worker 裡的工具，所以在 worker 容器裡執行，不到一分鐘
+docker compose exec worker python3 -m pytest tests/worker
+
+# app 這一側，加上端到端測試，用照稿演出的假模型：worker、Ghidra、工具、驗證
+# 需要兩個容器都在執行，隔離區裡也要有快速開始建立的測試樣本
+docker compose exec app python3 -m pytest tests/app
+```
+
+需要 worker 工具的測試標記為 `worker`，需要兩個容器的標記為 `e2e`，`pyproject.toml` 預設不選這兩種，兩個映像檔則各自設了 `PYTEST_ADDOPTS`，在容器裡會把屬於那一側的這種測試連同只需要 Python 的測試一起執行。最後一道指令加上 `-k fixture-x64`，端到端測試就只跑一個測試樣本，不加則五個都跑。
+
+沒有任何測試會呼叫模型，端到端測試用照稿演出的假模型代替。測試產生的事件紀錄寫在暫存資料夾，不會進 `runs/`，無害的測試樣本則和在網頁介面點選的樣本一樣，會存進 worker 的快取並在那裡分析。
+
+網頁介面另有自己的測試，只需要 Chrome 或 Chromium：它用測試樣本的兩筆分析紀錄提供網頁介面，在無頭瀏覽器裡實際操作頁面，再把每個區塊顯示的內容和 `tests/viewer/expected/` 裡的紀錄比對，找不到瀏覽器時會略過。網頁介面做了預期中的修改之後，更新這些紀錄的方法寫在 `tests/viewer/README.md`。
+
+```bash
+python -m pytest tests/viewer
+```
+
+Python 程式碼用 ruff 檢查和排版，版本寫在 `pyproject.toml`，網頁介面的檔案用 Prettier 排版（`.prettierrc.json`）。CI 會執行這兩項、上面三道指令的第一道，以及網頁介面的測試。
 
 ## 報告格式與匯出
 
@@ -238,7 +271,7 @@ worker 會從內部檢查這些條件，只要有一項不成立，就拒絕接�
 docker compose exec app rm -f /inbox/<sha256>.zip
 ```
 
-模型只有唯讀工具，輸出也不會被當成程式執行；網頁介面只監聽 `127.0.0.1`，會拒絕 `Host` 標頭不符的請求，也會拒絕瀏覽器標示為來自其他網站的 API 請求，所有來自樣本的內容都以純文字顯示。
+模型只有唯讀工具，輸出也不會被當成程式執行；網頁介面只監聽 `127.0.0.1`，會拒絕 `Host` 標頭不符的請求，也會拒絕瀏覽器標示為來自其他網站的 API 請求，所有來自樣本的內容都以純文字顯示，Content-Security-Policy 只允許載入伺服器自己的腳本和樣式檔，頁面不會執行任何內嵌的腳本。
 
 映像檔的基底映像都以 digest 固定，建立測試樣本的那個映像檔也一樣，Python 套件固定在確切的版本，但沒有附雜湊，兩個字體套件同樣固定版本，安裝時不執行套件自帶的腳本。
 
@@ -247,7 +280,7 @@ docker compose exec app rm -f /inbox/<sha256>.zip
 - 核心或容器執行環境的逃逸：容器的隔離強度不如虛擬機，如果要分析一般 IoT 惡意程式以外、來源不明或有針對性的樣本，請把整套系統放進專用的虛擬機
 - 動態分析：請不要把這套環境改去執行樣本
 - 對模型供應商的保密：反編譯碼和字串會送到你設定的端點，不能離開內部網路的樣本請用自架的模型
-- 可重現的 worker 映像檔：用 apt 安裝的套件（Ghidra、UPX、7-Zip、YARA）沒有固定版本，裝到的是建置那一層當天 Kali 滾動式套件庫裡的版本，測試樣本映像檔裡的編譯器同樣沒有固定版本
+- 可重現的 worker 映像檔：用 apt 安裝的套件（Ghidra、UPX、7-Zip、YARA、pytest）沒有固定版本，裝到的是建置那一層當天 Kali 滾動式套件庫裡的版本，測試樣本映像檔裡的編譯器同樣沒有固定版本
 
 ## 現況與限制
 
@@ -278,7 +311,7 @@ docker compose exec app rm -f /inbox/<sha256>.zip
 
 ## 第三方軟體
 
-容器映像檔在建置時會安裝 Ghidra（Apache-2.0）、UPX（GPL-2.0-or-later）、7-Zip（LGPL）、YARA（BSD-3-Clause）和 OpenAI Python SDK（Apache-2.0），這個 repo 不散布其中任何一項。樣本則依 [MalwareBazaar](https://bazaar.abuse.ch/) 的使用條款取得。
+容器映像檔在建置時會安裝 Ghidra（Apache-2.0）、UPX（GPL-2.0-or-later）、7-Zip（LGPL）、YARA（BSD-3-Clause）、OpenAI Python SDK（Apache-2.0）和 pytest（MIT），這個 repo 不散布其中任何一項。樣本則依 [MalwareBazaar](https://bazaar.abuse.ch/) 的使用條款取得。
 
 網頁介面用的字體（Chakra Petch 和 JetBrains Mono，皆採 SIL Open Font License 1.1）同樣在建置時下載，並由 app 自己提供，所以頁面開著的時候不會向外連線載入任何東西。
 
