@@ -6,6 +6,7 @@ are still the model's reading of the code, and the descriptions say so.
 
   python3 -m perseus.stix <run id>          prints the bundle
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -15,7 +16,8 @@ import sys
 import time
 import uuid
 
-from . import pipeline, verify
+from . import verify
+from .events import read_events, to_json
 
 # The STIX 2.1 specification fixes this namespace so that the same observable gets the same id everywhere.
 _SCO = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")
@@ -42,21 +44,23 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
     if not sample or not final:
         return None
     report = final["report"]
-    # A check is matched to its report item by kind and shown value. Two items can share both: one
-    # host written in two ways, two long strings alike in their first 200 characters. If either of
-    # them failed, neither is exported.
-    checks = final["verification"]["checks"]
-    passed = ({(c["kind"], c["value"]) for c in checks if c["ok"]}
-              - {(c["kind"], c["value"]) for c in checks if not c["ok"]})
+    # Each check names the report item it is about ("c2/0"). An item is exported if its own check passed.
+    passed = {c.get("at") for c in final["verification"]["checks"] if c["ok"]}
     m = re.match(r"(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)", run_id)
     when = "{}-{}-{}T{}:{}:{}.000Z".format(*m.groups()) if m else time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
     objects: list[dict] = []
 
     def made(kind: str, key: str, **props) -> str:
         """Adds an object of ours, once; the same run always gives it the same id."""
-        obj = {"type": kind, "spec_version": "2.1", "id": _own(kind, run_id, key),
-               "created": when, "modified": when, **props}
-        if all(o["id"] != obj["id"] for o in objects):      # e.g. the link to an address that has two roles
+        obj = {
+            "type": kind,
+            "spec_version": "2.1",
+            "id": _own(kind, run_id, key),
+            "created": when,
+            "modified": when,
+            **props,
+        }
+        if all(o["id"] != obj["id"] for o in objects):  # e.g. the link to an address that has two roles
             objects.append(obj)
         return obj["id"]
 
@@ -68,19 +72,25 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
     objects.append(file)
     mirai = report.get("family") in ("mirai", "mirai-variant")
     arch = _ARCH.get(sample.get("machine", ""))
-    malware = made("malware", "sample", name={"mirai": "Mirai", "mirai-variant": "Mirai variant"}.get(report.get("family"), "Unclassified ELF sample"),
-                   is_family=False, malware_types=["bot", "ddos"] if mirai else ["unknown"], sample_refs=[file["id"]],
-                   description="Linux ELF sample analysed statically by Perseus. The family is the analysing model's "
-                               "judgement. Every indicator in this bundle was checked against the sample.",
-                   **({"architecture_execution_envs": [arch]} if arch else {}))
+    malware = made(
+        "malware",
+        "sample",
+        name={"mirai": "Mirai", "mirai-variant": "Mirai variant"}.get(report.get("family"), "Unclassified ELF sample"),
+        is_family=False,
+        malware_types=["bot", "ddos"] if mirai else ["unknown"],
+        sample_refs=[file["id"]],
+        description="Linux ELF sample analysed statically by Perseus. The family is the analysing model's "
+        "judgement. Every indicator in this bundle was checked against the sample.",
+        **({"architecture_execution_envs": [arch]} if arch else {}),
+    )
 
     for kind, key in verify.ENDPOINTS:
-        if kind not in _ROLE:           # a decoy is there to mislead; it is not an indicator
+        if kind not in _ROLE:  # a decoy is there to mislead; it is not an indicator
             continue
         listed: set = set()
-        for ep in report.get(key) or []:
+        for i, ep in enumerate(report.get(key) or []):
             addr, port = ep["address"], ep.get("port")
-            if (kind, f"{addr}:{port}" if port else addr) not in passed or (addr, port) in listed:
+            if f"{key}/{i}" not in passed or (addr, port) in listed:
                 continue
             sco = "ipv4-addr" if re.fullmatch(r"[0-9.]+", addr) else "domain-name"
             seen = _observable(sco, value=addr)
@@ -90,36 +100,65 @@ def bundle(events: list[dict], run_id: str) -> dict | None:
             # first keeps the id that earlier exports of this run gave it.
             again = f":{port}" if any(a == addr for a, _ in listed) else ""
             listed.add((addr, port))
-            indicator = made("indicator", f"{kind}:{addr}{again}",
-                             name=f"{_ROLE[kind]} {addr}" + (f":{port}" if port else ""),
-                             description=(f"TCP port {port}. " if port else "") + _HOW, indicator_types=["malicious-activity"],
-                             pattern=f"[{sco}:value = '{addr}']", pattern_type="stix", valid_from=when)
+            indicator = made(
+                "indicator",
+                f"{kind}:{addr}{again}",
+                name=f"{_ROLE[kind]} {addr}" + (f":{port}" if port else ""),
+                description=(f"TCP port {port}. " if port else "") + _HOW,
+                indicator_types=["malicious-activity"],
+                pattern=f"[{sco}:value = '{addr}']",
+                pattern_type="stix",
+                valid_from=when,
+            )
             link(indicator, "indicates", malware)
             link(malware, "communicates-with", seen["id"])
 
-    if report.get("yara_rule") and ("rule", "YARA") in passed:
-        rule = made("indicator", "yara", name="YARA rule for this sample", indicator_types=["malicious-activity"],
-                    description="Compiles, matches the sample and matched none of the clean system binaries it was tried on.",
-                    pattern=report["yara_rule"], pattern_type="yara", valid_from=when)
+    if report.get("yara_rule") and "yara_rule" in passed:
+        rule = made(
+            "indicator",
+            "yara",
+            name="YARA rule for this sample",
+            indicator_types=["malicious-activity"],
+            description="Compiles, matches the sample and matched none of the clean system binaries it was tried on.",
+            pattern=report["yara_rule"],
+            pattern_type="yara",
+            valid_from=when,
+        )
         link(rule, "indicates", malware)
 
     names = verify.techniques()
-    for tid in dict.fromkeys(item["id"] for item in report.get("mitre_attack") or []):
-        if ("technique", tid) in passed and tid in names:
-            pattern = made("attack-pattern", tid, name=names[tid],
-                           external_references=[{"source_name": "mitre-attack", "external_id": tid}])
+    ids = [item["id"] for item in report.get("mitre_attack") or []]
+    for tid in dict.fromkeys(ids):
+        if f"mitre_attack/{ids.index(tid)}" in passed and tid in names:
+            pattern = made(
+                "attack-pattern",
+                tid,
+                name=names[tid],
+                external_references=[{"source_name": "mitre-attack", "external_id": tid}],
+            )
             link(malware, "uses", pattern)
 
-    creds = [s for s in report.get("credential_strings") or [] if ("credential", s) in passed]
+    creds = [s for i, s in enumerate(report.get("credential_strings") or []) if f"credential_strings/{i}" in passed]
     if creds:
-        made("note", "credentials", abstract="Credential strings built into the sample",
-             content="\n".join(creds), object_refs=[malware])
+        made(
+            "note",
+            "credentials",
+            abstract="Credential strings built into the sample",
+            content="\n".join(creds),
+            object_refs=[malware],
+        )
 
-    made("report", "report", name=f"Perseus analysis of {sample['sha256']}", report_types=["malware"], published=when,
-         object_refs=[o["id"] for o in objects])
+    made(
+        "report",
+        "report",
+        name=f"Perseus analysis of {sample['sha256']}",
+        report_types=["malware"],
+        published=when,
+        object_refs=[o["id"] for o in objects],
+    )
     return {"type": "bundle", "id": _own("bundle", run_id), "objects": objects}
 
 
 if __name__ == "__main__":
     run = sys.argv[1]
-    print(pipeline.to_json(bundle(pipeline.read_events(run), run), indent=1))
+    print(to_json(bundle(read_events(run), run), indent=1))

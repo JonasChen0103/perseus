@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Perseus</title>
+    <link rel="icon" href="/static/logo.png" type="image/png" />
+    <link rel="stylesheet" href="/fonts/fonts.css" />
+    <link rel="stylesheet" href="/static/viewer.css" />
+    <script type="module" src="/static/js/main.js"></script>
+  </head>
+  <body>
+    <!-- Where tags touch each other, as in the name plate and in the header of each pane, they do so on purpose.
+         White space between them would become text there, which the page never had and tests/viewer would record. -->
+    <div id="top">
+      <a class="brand" id="home" href="/"><img src="/static/logo.png" alt="" width="34" height="34" />perseus</a>
+      <div class="right">
+        <span class="seg"><i data-t="hdr_model"></i><b id="model"></b></span>
+        <span class="seg"><i data-t="hdr_at"></i><span id="endpoint"></span></span>
+        <span class="seg" id="speed-seg" hidden><span id="speed"></span> tok/s</span>
+        <span class="seg" id="clock"></span>
+        <span id="status"></span>
+        <button class="btn small" id="new" hidden data-t="new"></button>
+        <button class="btn alt" id="lang"></button>
+      </div>
+    </div>
+
+    <section id="map">
+      <div id="plate"><div class="name" id="plate-name"></div><div class="facts" id="facts"></div></div>
+      <div class="mapcol">
+        <header>
+          <h2 data-t="title_map"></h2>
+          <div class="legend" id="legend" hidden>
+            <span><i class="text"></i><span data-t="lg_text"></span></span>
+            <span><i class="low"></i><span data-t="lg_low"></span></span>
+            <span><i class="high"></i><span data-t="lg_high"></span></span>
+          </div>
+        </header>
+        <div class="mapbox">
+          <canvas id="mapc"></canvas>
+          <div id="maphint" data-t="map_hint"></div>
+        </div>
+      </div>
+    </section>
+
+    <main>
+      <section class="pane" id="p-trace">
+        <header>
+          <h2 id="trace-title"></h2
+          ><div class="ctl"
+            ><button class="btn alt" id="pause" hidden></button
+            ><button class="btn alt" id="again" hidden data-t="replay"></button
+            ><span class="choice" id="rate" hidden role="group"
+              ><button value="1">1×</button><button value="4">4×</button><button value="16">16×</button></span
+            ></div
+          >
+        </header>
+        <div class="body">
+          <p class="empty" id="trace-empty" data-t="trace_empty"></p>
+          <p class="hint" id="trace-hint" hidden data-t="runs_hint"></p>
+          <ol id="trace"></ol>
+        </div>
+      </section>
+      <section class="pane" id="p-ev">
+        <header>
+          <h2 id="ev-title"></h2><code id="ev-cmd"></code
+          ><button class="btn alt" id="latest" hidden data-t="latest"></button>
+        </header>
+        <div class="body" id="ev"></div>
+      </section>
+      <section class="pane" id="p-rep">
+        <header>
+          <h2 data-t="title_report"></h2
+          ><div class="ctl"
+            ><button class="btn alt" id="print" hidden data-t="print"></button
+            ><a class="btn alt" id="stix" hidden download data-t="export_stix"></a
+          ></div>
+        </header>
+        <div class="body" id="rep"></div>
+      </section>
+    </main>
+  </body>
+</html>

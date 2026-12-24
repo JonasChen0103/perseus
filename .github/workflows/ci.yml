@@ -1,0 +1,51 @@
+# Lint, the tests that need nothing but Python, and the viewer's check in a headless browser. The tests
+# that need the worker's tools or both containers are run by hand, see Tests in the README.
+# Actions are pinned by commit; the tag each commit belongs to stands beside it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ruff==0.17.8
+      - run: ruff check
+      - run: ruff format --check
+      # the viewer's markup, styles and scripts
+      - run: npx --yes prettier@3.10.3 --check perseus/static tests/viewer/driver.js .prettierrc.json
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # the packages of the app image, at the same versions and installed the same way
+      - run: python -m pip install --no-deps -r docker/requirements.txt
+      - run: python -m pytest
+
+  viewer:
+    runs-on: ubuntu-24.04
+    env:
+      # the runner's own Chrome, which cannot set up its sandbox there
+      CHROME_ARGS: --no-sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --no-deps -r docker/requirements.txt
+      # -rs: a run that found no browser says so instead of passing in silence
+      - run: python -m pytest tests/viewer -rs

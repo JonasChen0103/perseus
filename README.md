@@ -131,19 +131,29 @@ sees text only                       socket     decoding, YARA; holds the sample
 
 | Path | Role |
 |---|---|
-| `perseus/worker.py` | Tool server inside the worker; the only code that reads sample bytes |
-| `perseus/intake.py` | ELF identification, UPX unpacking, repair of tampered UPX headers |
-| `perseus/mirai.py` | Deterministic config extraction (single-byte XOR brute force) |
+| `perseus/worker/` | The worker's side, the only code that reads sample bytes. One module to a job: |
+| `perseus/worker/server.py`, `tools.py` | Socket server inside the worker, and one handler for each tool |
+| `perseus/worker/storage.py`, `isolation.py` | How samples are kept at rest, and the isolation checks |
+| `perseus/worker/intake.py` | Intake from the inbox: ELF identification, UPX unpacking, repair of tampered UPX headers |
+| `perseus/worker/ghidra.py`, `dump.py` | The headless Ghidra run, and the analysed program that the tools read |
+| `perseus/worker/mirai.py` | Deterministic config extraction (single-byte XOR brute force) |
+| `perseus/worker/indicators.py`, `rules.py` | Addresses outside the config table, and the test of a YARA rule |
 | `ghidra_scripts/DumpProgram.java` | Ghidra headless export script |
 | `perseus/agent.py`, `tools.py`, `llm.py` | Agent loop, tool schema, OpenAI-compatible model client |
 | `perseus/verify.py` | Report verification |
 | `perseus/stix.py` | STIX 2.1 export of a finished run |
 | `perseus/attack.json` | MITRE ATT&CK technique IDs and names, used to check the ones a report cites |
-| `perseus/pipeline.py` | One run from sample to report, written as an event log |
-| `perseus/web.py`, `viewer.html` | Viewer backend (standard library only) and single-page viewer |
+| `perseus/pipeline.py`, `events.py` | One run from sample to report, and the event log it is written to |
+| `perseus/web.py` | Viewer backend, standard library only |
+| `perseus/static/` | The single-page viewer: `index.html`, `viewer.css` and ES modules under `js/`, one for each pane and concern. No build step |
 | `perseus/fetch.py`, `census.py` | MalwareBazaar download, and a batch census of the deterministic stages |
+| `perseus/client.py` | Client for the worker's socket, also a command for calling one tool by hand |
 | `skills/mirai/` | Analysis playbook and stock-Mirai reference |
+| `tests/worker/`, `tests/app/`, `tests/viewer/` | Tests of the two sides and of the viewer, see [Tests](#tests) |
 | `tests/fixture/` | Generator for benign test binaries that mimic Mirai's config layout |
+
+Each image holds its own side only: the worker image `perseus/worker/`, the app image everything
+else under `perseus/`.
 
 Each run is recorded in `runs/<id>/events.jsonl`, one JSON object per line. The viewer tails it
 live and can replay it later. Events carry data and codes instead of display text, so a run can be
@@ -227,9 +237,6 @@ docker compose cp sample.zip app:/inbox/
 **Command line.**
 
 ```bash
-# End-to-end self-test with a scripted stand-in for the model: worker, Ghidra, tools, verification
-docker compose exec app python3 -m perseus.selftest
-
 # One analysis; the second argument is the report language, zh or en
 docker compose exec app python3 -m perseus.pipeline fixture-x64 en
 
@@ -239,16 +246,55 @@ docker compose exec app python3 -m perseus.census Mirai 30
 # Export a finished run as a STIX 2.1 bundle
 docker compose exec -T app python3 -m perseus.stix <run id> > report.stix.json
 
-# Call a worker tool directly
-docker compose exec worker python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
-docker compose exec worker python3 -m perseus.client isolation
-
-# Self-check of the worker's own side: storage format, intake limits, the time limits for rules and Ghidra
-docker compose exec worker python3 -m perseus.worker demo
+# Call a worker tool directly. The client is part of the app's side, so it is run from the app container
+docker compose exec app python3 -m perseus.client extract_config '{"sha256":"<sha256>"}'
+docker compose exec app python3 -m perseus.client isolation
 ```
 
 In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first so that paths beginning with `/` are
 passed through unchanged.
+
+## Tests
+
+The tests are run with pytest. There are three kinds, told apart by what they need, and each kind
+has one command:
+
+```bash
+# Tests that need nothing but Python: from a checkout, with the packages the app image uses
+python -m pip install --no-deps -r docker/requirements.txt
+python -m pytest
+
+# The worker's side: storage format, isolation checks, intake limits, the time limits for rules
+# and Ghidra. Needs the worker's tools, so it runs in the worker container. Takes under a minute
+docker compose exec worker python3 -m pytest tests/worker
+
+# The app's side, and end to end with a scripted stand-in for the model: worker, Ghidra, tools,
+# verification. Needs both containers and the test fixtures from Quick start
+docker compose exec app python3 -m pytest tests/app
+```
+
+A test that needs the worker's tools is marked `worker`, one that needs both containers `e2e`, and
+`pyproject.toml` leaves both out unless asked. Each image sets `PYTEST_ADDOPTS` so that its own kind
+runs there together with the plain tests of its side. Add `-k fixture-x64` to the last command to
+run the end-to-end tests on one fixture instead of all five.
+
+No test calls a model: the end-to-end tests put a scripted one in its place. Run logs of the tests
+go to a temporary folder and not to `runs/`. The benign fixtures are taken into the worker's cache
+and analysed there, like any sample picked in the viewer.
+
+The viewer has a check of its own, which needs Chrome or Chromium and nothing else. It serves the
+viewer with two recorded runs of the test fixture, works the page in the headless browser and
+compares what every pane shows with recordings kept in `tests/viewer/expected/`. Where no browser is
+found it is skipped. `tests/viewer/README.md` says how to renew the recordings after an intended
+change.
+
+```bash
+python -m pytest tests/viewer
+```
+
+The Python code is linted and formatted with ruff, at the version `pyproject.toml` names, and the
+viewer's files are formatted with Prettier (`.prettierrc.json`). CI runs both, the first of the
+three commands above, and the viewer's check.
 
 ## Report format and export
 
@@ -335,7 +381,9 @@ docker compose exec app rm -f /inbox/<sha256>.zip
 
 The model has read-only tools and its output is never executed. The viewer listens on `127.0.0.1`
 only, rejects requests with a foreign `Host` header and API requests that a browser marks as
-coming from another site, and renders everything derived from a sample as text.
+coming from another site, and renders everything derived from a sample as text. Its
+Content-Security-Policy allows scripts and styles only from the server's own files, so the page
+runs nothing written inline.
 
 The images are built from base images pinned by digest, the one that builds the test fixtures
 included. The Python packages are pinned to exact versions, without hashes, and the two font
@@ -349,9 +397,9 @@ What this does not cover:
 - Dynamic analysis. Do not adapt this setup to execute samples.
 - Confidentiality towards the model provider. Decompiled code and strings are sent to the endpoint
   you configure. Use a self-hosted model for samples that must not leave your network.
-- A reproducible worker image. The packages it installs with apt (Ghidra, UPX, 7-Zip, YARA) are
-  not pinned: they are whatever Kali's rolling repository holds on the day that layer is built.
-  The compilers in the fixture image are not pinned either.
+- A reproducible worker image. The packages it installs with apt (Ghidra, UPX, 7-Zip, YARA,
+  pytest) are not pinned: they are whatever Kali's rolling repository holds on the day that layer
+  is built. The compilers in the fixture image are not pinned either.
 
 ## Status and limitations
 
@@ -413,9 +461,9 @@ unrelated hosts, so confirm them before acting on them.
 ## Third-party software
 
 The container images install Ghidra (Apache-2.0), UPX (GPL-2.0-or-later), 7-Zip (LGPL), YARA
-(BSD-3-Clause) and the OpenAI Python SDK (Apache-2.0) at build time. None of them is distributed in
-this repository. Samples are fetched from [MalwareBazaar](https://bazaar.abuse.ch/) under its terms
-of use.
+(BSD-3-Clause), the OpenAI Python SDK (Apache-2.0) and pytest (MIT) at build time. None of them is
+distributed in this repository. Samples are fetched from [MalwareBazaar](https://bazaar.abuse.ch/)
+under its terms of use.
 
 The viewer's typefaces (Chakra Petch and JetBrains Mono, both under the SIL Open Font License 1.1)
 are also fetched at build time and served by the app itself, so the page loads nothing from outside

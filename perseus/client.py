@@ -2,6 +2,7 @@
 
 Also a tiny CLI for poking the worker by hand:  python3 -m perseus.client <tool> '<json args>'
 """
+
 from __future__ import annotations
 
 import json

@@ -1,0 +1,119 @@
+{
+ "model": "deepseek-v4.1-flash",
+ "endpoint": "opencode.ai",
+ "abuse_key": true,
+ "samples": [
+  {
+   "name": "fixture-arm",
+   "sha256": "aec26840cda7675e68e26565611e8468b9b7eb13499df931f92e1fca755ceffe",
+   "machine": "ARM",
+   "bits": 32,
+   "endian": "little",
+   "packer": "none",
+   "size": 463996,
+   "thumb": "33372337142723382337233723372337233723372337233723372337233723372337233723372337233723372337233823372336233723372337233723372337233723372337233723372237233723272337233723372337233723372337233723372337233723372337233824371e002d001e004b003732b112c111d200d200e1009132b121a112813253348322b121",
+   "analysed": true
+  },
+  {
+   "name": "fixture-arm-upx",
+   "sha256": "82c17ea6ff1a455efa180509e25a3c39fc9cb7e442093f309c51fe49e36aaf2b",
+   "machine": "ARM",
+   "bits": 32,
+   "endian": "little",
+   "packer": "UPX",
+   "size": 222012,
+   "thumb": "33372337142723382337233723372337233723372337233723372337233723372337233723372337233723372337233823372336233723372337233723372337233723372337233723372237233723272337233723372337233723372337233723372337233723372337233824371e002d001e004b003732b112c111d200d200e1009132b121a112813253348322b121",
+   "analysed": true
+  },
+  {
+   "name": "fixture-arm-upx-tampered",
+   "sha256": "464681a269f1b2635a630beee9a4ae08a8959b7c0a0192c7ff8bcd04fc1e05d2",
+   "machine": "ARM",
+   "bits": 32,
+   "endian": "little",
+   "packer": "UPX (tampered header, repaired)",
+   "size": 222012,
+   "thumb": "33372337142723382337233723372337233723372337233723372337233723372337233723372337233723372337233823372336233723372337233723372337233723372337233723372237233723272337233723372337233723372337233723372337233723372337233824371e002d001e004b003732b112c111d200d200e1009132b121a112813253348322b121",
+   "analysed": true
+  },
+  {
+   "name": "fixture-mips-key54",
+   "sha256": "a4009e679f6e5f11913e29194dd09ab54181873a94b369a339b38649df7eddf2",
+   "machine": "MIPS",
+   "bits": 32,
+   "endian": "big",
+   "packer": "none",
+   "size": 598732,
+   "thumb": "43353435343534353435343534353435433534353435333633364336433534353336343534353435343544353435343543353335333533354335443434344335343534362436333634354344433534353435343533353435343533363335343533363435343523363435343534352b111d001d0078002724b112d200d200e1008142b2119132533553447323a3119312",
+   "analysed": true
+  },
+  {
+   "name": "fixture-x64",
+   "sha256": "ab9173f486396f2958284b6b0789ef98ccc3893cdf5d5801efac1506d44ca5ab",
+   "machine": "x86-64",
+   "bits": 64,
+   "endian": "little",
+   "packer": "none",
+   "size": 30056,
+   "thumb": "c12054242526532553163425343525263526342625253435244545252525252615263435252625262526243615262626252725263426232724271527342624362436352514371527262615261626261516261716262626162526242625363436262534254434243634264336162625273327333727241a2219143139d02092312a211e001e001e001e001e005442e101",
+   "analysed": true
+  }
+ ],
+ "runs": [
+  {
+   "id": "20261224-051549-fe1a",
+   "sample": "fixture-arm-upx-tampered",
+   "sha256": "464681a269f1b2635a630beee9a4ae08a8959b7c0a0192c7ff8bcd04fc1e05d2",
+   "model": "deepseek-v4.1-flash",
+   "lang": "en",
+   "status": "verified",
+   "steps": 10,
+   "seconds": 32.1
+  },
+  {
+   "id": "20261224-040836-27f8",
+   "sample": "fixture-arm-upx-tampered",
+   "sha256": "464681a269f1b2635a630beee9a4ae08a8959b7c0a0192c7ff8bcd04fc1e05d2",
+   "model": "deepseek-v4.1-flash",
+   "lang": "zh",
+   "status": "verified",
+   "steps": 9,
+   "seconds": 36.92
+  }
+ ],
+ "active": null,
+ "isolation": [
+  {
+   "check": "no_network",
+   "ok": true
+  },
+  {
+   "check": "not_root",
+   "ok": true
+  },
+  {
+   "check": "no_capabilities",
+   "ok": true
+  },
+  {
+   "check": "no_new_privileges",
+   "ok": true
+  },
+  {
+   "check": "readonly_root",
+   "ok": true
+  },
+  {
+   "check": "work_noexec",
+   "ok": true
+  },
+  {
+   "check": "nothing_runnable_at_rest",
+   "ok": true
+  },
+  {
+   "check": "inbox_no_raw_elf",
+   "ok": true
+  }
+ ]
+}
