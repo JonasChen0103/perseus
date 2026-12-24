@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Perseus</title>
+<link rel="icon" href="/logo.png" type="image/png">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <style>
   /* Cyberpunk palette on black: neon cyan, magenta and hazard yellow. The only ornament is the slant:
@@ -38,17 +39,26 @@
 
   /* ---- top line: the name on the left, the model and the state of the run on the right ---- */
   #top { flex: none; height: 3.5rem; display: flex; align-items: center; gap: 2rem; padding: 0 var(--pad); font-size: .9rem; white-space: nowrap; }
-  .brand { font: 700 1.35rem var(--ui); letter-spacing: .16em; text-transform: uppercase; color: var(--head); }
-  .brand i { display: inline-block; width: .4em; height: .8em; margin-left: .1em; background: var(--addr); transform: var(--slant); }
+  .brand { display: flex; align-items: center; gap: .6rem; font: 700 1.35rem var(--ui); letter-spacing: .16em; text-transform: uppercase; color: var(--head); text-decoration: none; }
+  .brand img { display: block; width: 2.1rem; height: 2.1rem; } .brand:hover { color: var(--read); }
   .right { margin-left: auto; display: flex; align-items: center; gap: 1.75rem; color: var(--sub); }
   .seg i { font-style: normal; margin-right: .6em; } .seg b { font: 400 .84rem var(--mono); color: var(--text); }
   #clock, #speed-seg { font: 400 .84rem var(--mono); color: var(--text); }
   #status { color: var(--head); font-weight: 600; } #status::before { content: ""; display: inline-block; width: .5rem; height: .65rem; margin-right: .65em; background: var(--dim); transform: var(--slant); }
   #status.ok::before { background: var(--read); } #status.bad::before { background: var(--hot); } #status.run::before { background: var(--head); animation: pulse 1.2s steps(2, start) infinite; }
+  #status.hold::before { animation: none; }
   @keyframes pulse { to { visibility: hidden; } }
-  .link { border: 0; background: none; padding: 0; cursor: pointer; color: var(--sub); text-decoration: none; } .link:hover { color: var(--read); }
-  .btn { border: 0; background: var(--read); color: var(--pit); font-weight: 700; padding: .4rem 1.3rem; cursor: pointer; clip-path: polygon(0 0, calc(100% - .6em) 0, 100% .6em, 100% 100%, .6em 100%, 0 calc(100% - .6em)); }
+  /* Whatever can be pressed is a filled shape with two cut corners: cyan for the one thing a screen is for, slate for the rest. */
+  .btn { display: inline-block; border: 0; background: var(--read); color: var(--pit); font-weight: 700; padding: .4rem 1.3rem; cursor: pointer; text-decoration: none; white-space: nowrap; clip-path: polygon(0 0, calc(100% - .6em) 0, 100% .6em, 100% 100%, .6em 100%, 0 calc(100% - .6em)); }
   .btn:hover:not(:disabled) { background: var(--head); } .btn:disabled { background: var(--dim); cursor: default; }
+  .btn.small, .btn.alt { font-size: .86rem; line-height: 1.32rem; padding: .12rem .9rem; }
+  .btn.alt { background: var(--line); color: var(--head); font-weight: 600; } .btn.alt:hover { background: var(--read); color: var(--pit); }
+  /* A choice among a few: every option is on show, and white marks the one in force, as it marks the selected step. */
+  .choice { display: inline-flex; gap: 2px; vertical-align: middle; clip-path: polygon(0 0, calc(100% - .5em) 0, 100% .5em, 100% 100%, .5em 100%, 0 calc(100% - .5em)); }
+  .choice button { border: 0; background: var(--line); color: var(--body); font-size: .86rem; font-weight: 600; line-height: 1.32rem; padding: .12rem .65rem; cursor: pointer; white-space: nowrap; }
+  .choice button:hover { background: var(--dim); color: var(--head); } .choice button[aria-pressed="true"] { background: var(--head); color: var(--pit); cursor: default; }
+  /* a cut corner would cut the focus outline off as well, so these draw theirs inside */
+  .btn:focus-visible, .choice button:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--addr); }
 
   /* ---- the sample: its name, and a map of its bytes with what the model has read ---- */
   #map { flex: none; display: grid; grid-template-columns: var(--left) minmax(0, 1fr); border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
@@ -70,15 +80,16 @@
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
   .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; } .pane + .pane { border-left: 1px solid var(--hair); }
   #p-ev { background: var(--pit); }
-  .pane > header { flex: none; display: flex; align-items: baseline; gap: 1rem; padding: .9rem var(--pad) .75rem; border-bottom: 1px solid var(--hair); min-width: 0; }
+  .pane > header { flex: none; display: flex; align-items: center; gap: 1rem; min-height: 3.15rem; padding: 0 var(--pad); border-bottom: 1px solid var(--hair); min-width: 0; }
   .pane > header code { font: 400 .8rem var(--mono); color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pane > header :is(.link, select) { margin-left: auto; flex: none; }
+  .hint { margin: 0; padding: .55rem var(--pad) .15rem; font-size: .84rem; color: var(--sub); }
+  .pane > header > :is(.btn, .ctl) { margin-left: auto; flex: none; } .ctl { display: flex; align-items: center; gap: .4rem; } .ctl .btn { padding-left: .6rem; padding-right: .6rem; } .ctl .choice button { padding-left: .45rem; padding-right: .45rem; }
   .body { flex: 1; min-height: 0; overflow: auto; }
   .empty { margin: 0; padding: 1rem var(--pad); color: var(--sub); max-width: 40em; }
 
   #trace { list-style: none; margin: 0; padding: 0; }
   #trace li { display: grid; grid-template-columns: 2.6rem 1.7rem minmax(0, 1fr); column-gap: .7rem; padding: .7rem var(--pad) .75rem; border-bottom: 1px solid var(--thin); }
-  #trace li.pick { cursor: pointer; } #trace li.pick:hover { background: var(--hover); }
+  #trace li.pick { cursor: pointer; } #trace li.pick:hover { background: var(--hover); box-shadow: inset 3px 0 0 var(--read); }
   #trace li.sel, #trace li.sel:hover { background: var(--surface); box-shadow: inset 3px 0 0 var(--head); }
   #trace .t { font: 400 .78rem/2 var(--mono); color: var(--sub); }
   #trace .n { font-weight: 700; font-size: 1.05rem; line-height: 1.45; color: var(--head); }
@@ -104,7 +115,7 @@
   td.yes, td.no, td.nw { white-space: nowrap; }
   td.m { font: 400 .84rem/1.75 var(--mono); color: var(--text); } td.a { font: 400 .84rem/1.75 var(--mono); color: var(--addr); white-space: nowrap; } td.d { color: var(--sub); }
   td.r { text-align: right; font: 400 .84rem/1.75 var(--mono); color: var(--text); background-repeat: no-repeat; }
-  tr.dim td, tr.dim td.m, tr.dim td.a { color: var(--dim); } tr.act { cursor: pointer; } tr.act:hover td { background-color: var(--hover); }
+  tr.dim td, tr.dim td.m, tr.dim td.a { color: var(--dim); } tr.act { cursor: pointer; } tr.act:hover td { background-color: var(--hover); } tr.act:hover td:first-child { box-shadow: inset 3px 0 0 var(--read); }
   .yes { color: var(--read); } .no { color: var(--hot); }
   canvas.thumb { display: block; width: 144px; height: 15px; margin-top: .3rem; }
   .code { margin: 0; padding: .8rem 0 1.4rem; font: 400 .8rem/1.7 var(--mono); color: var(--body); counter-reset: ln; }
@@ -118,14 +129,14 @@
   .think { padding: 0 var(--pad) 1.2rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sub); font-size: .9rem; max-width: 50em; }
   .launch { padding: 1.1rem var(--pad) .4rem; display: flex; gap: .7rem; max-width: 52rem; }
   .launch input { flex: 1; min-width: 0; background: none; border: 1px solid var(--line); padding: .35rem .7rem; font: 400 .84rem var(--mono); color: var(--head); } .launch input::placeholder { font-family: var(--ui); color: var(--sub); } .launch input:focus { border-color: var(--read); outline: 0; }
-  .opts { padding: .35rem var(--pad) .2rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.8rem; color: var(--sub); } .opts select { margin-left: .8em; }
-  select { background: var(--pit); border: 1px solid var(--line); padding: .05rem .3rem; font-size: .86rem; color: var(--text); } select option { background: var(--pit); }
+  .opts { padding: .35rem var(--pad) .2rem; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1.8rem; color: var(--sub); } .opts .choice { margin-left: .8em; }
   #notice { padding: .2rem var(--pad); color: var(--hot); } #notice:empty { display: none; }
 
   /* report */
   #rep { padding-bottom: 3rem; }
   .verdict { margin: 0; padding: 1.2rem var(--pad) 0; font: 700 2.1rem/1.2 var(--ui); letter-spacing: .02em; color: var(--head); } .verdict small { font-weight: 400; font-size: .9rem; letter-spacing: 0; color: var(--sub); margin-left: 1rem; }
   .summary { margin: 0; padding: .8rem var(--pad) .3rem; font-size: 1rem; line-height: 1.75; color: var(--text); }
+  .aside { margin: 0; padding: .1rem var(--pad) .3rem; font-size: .86rem; color: var(--sub); }
   .find { padding: .65rem var(--pad) .7rem; border-bottom: 1px solid var(--thin); } .find .top { display: grid; grid-template-columns: 5rem minmax(0, 1fr) auto; gap: .8rem; align-items: baseline; }
   .find .role { color: var(--sub); } .find .val { overflow-wrap: anywhere; }
   /* a hostile address, set like a hazard label */
@@ -142,20 +153,34 @@
 
   @media (max-width: 1280px) { html, body { height: auto; } body { display: block; } #top { height: auto; padding: .8rem var(--pad); flex-wrap: wrap; white-space: normal; } .right { flex-wrap: wrap; gap: .4rem 1.4rem; } #map { display: block; } #plate { border-right: 0; border-bottom: 1px solid var(--hair); } main { display: block; } .pane + .pane { border-left: 0; border-top: 1px solid var(--hair); } .body { overflow: visible; } .legend { display: none; } }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+  /* ---- on paper: the report alone, dark on white, under a head that says which file it is about and which run said so ---- */
+  .only-print { display: none; }
+  .sheet-title { margin: 0; padding: 0 var(--pad) .1rem; font: 700 1.45rem/1.3 var(--ui); letter-spacing: .03em; color: var(--head); }
+  @media print {
+    :root { --bg: #fff; --pit: #fff; --surface: #f1f3f6; --line: #c3cad4; --hair: #c3cad4; --thin: #e2e6ec; --head: #000; --text: #111; --body: #222; --sub: #555; --dim: #8a93a0; --read: #006f7c; --addr: #a1127d; --hot: #a85400; --pad: 0rem; }
+    @page { margin: 15mm; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html, body { height: auto; } body { display: block; }
+    #top { height: auto; padding: 0 0 .7rem; } #top .right, #map, #p-trace, #p-ev, .pane > header { display: none; }
+    main { display: block; } .pane + .pane { border: 0; } .body { overflow: visible; } #rep { padding-bottom: 0; }
+    .only-print { display: block; } .sheet { margin-bottom: .5rem; border-bottom: 1px solid var(--line); } .tally { display: none; }      /* the count is in the head */
+    .find, .tally, .code div, tr { break-inside: avoid; } h3 { break-after: avoid; }
+  }
 </style>
 </head>
 <body>
 
 <div id="top">
-  <b class="brand">perseus<i></i></b>
+  <a class="brand" id="home" href="/"><img src="/logo.png" alt="" width="34" height="34">perseus</a>
   <div class="right">
     <span class="seg"><i data-t="hdr_model"></i><b id="model"></b></span>
     <span class="seg"><i data-t="hdr_at"></i><span id="endpoint"></span></span>
     <span class="seg" id="speed-seg" hidden><span id="speed"></span> tok/s</span>
     <span class="seg" id="clock"></span>
     <span id="status"></span>
-    <button class="link" id="new" hidden data-t="new"></button>
-    <button class="link" id="lang"></button>
+    <button class="btn small" id="new" hidden data-t="new"></button>
+    <button class="btn alt" id="lang"></button>
   </div>
 </div>
 
@@ -171,9 +196,9 @@
 </section>
 
 <main>
-  <section class="pane" id="p-trace"><header><h2 id="trace-title"></h2><select id="rate" hidden></select></header><div class="body"><p class="empty" id="trace-empty" data-t="trace_empty"></p><ol id="trace"></ol></div></section>
-  <section class="pane" id="p-ev"><header><h2 id="ev-title"></h2><code id="ev-cmd"></code><button class="link" id="latest" hidden data-t="latest"></button></header><div class="body" id="ev"></div></section>
-  <section class="pane" id="p-rep"><header><h2 data-t="title_report"></h2><a class="link" id="stix" hidden download data-t="export_stix"></a></header><div class="body" id="rep"></div></section>
+  <section class="pane" id="p-trace"><header><h2 id="trace-title"></h2><div class="ctl"><button class="btn alt" id="pause" hidden></button><button class="btn alt" id="again" hidden data-t="replay"></button><span class="choice" id="rate" hidden role="group"><button value="1">1×</button><button value="4">4×</button><button value="16">16×</button></span></div></header><div class="body"><p class="empty" id="trace-empty" data-t="trace_empty"></p><p class="hint" id="trace-hint" hidden data-t="runs_hint"></p><ol id="trace"></ol></div></section>
+  <section class="pane" id="p-ev"><header><h2 id="ev-title"></h2><code id="ev-cmd"></code><button class="btn alt" id="latest" hidden data-t="latest"></button></header><div class="body" id="ev"></div></section>
+  <section class="pane" id="p-rep"><header><h2 data-t="title_report"></h2><div class="ctl"><button class="btn alt" id="print" hidden data-t="print"></button><a class="btn alt" id="stix" hidden download data-t="export_stix"></a></div></header><div class="body" id="rep"></div></section>
 </main>
 
 <script>
@@ -189,7 +214,7 @@ zh: {
   map_hint: "分析開始後，這裡會畫出樣本各區段的位元組組成，以及模型讀過的位置。", lg_text: "可列印文字", lg_low: "其他低位元組", lg_high: "高位元組", map_table: "設定表",
   status_idle: "待命", status_prep: "準備中", status_verified: "通過驗證", status_unverified: "有未驗證項目", status_failed: "未完成", status_running: "進行中", replay: "重播",
   stage_fetch: "下載樣本", stage_intake: "辨識與脫殼", stage_ghidra: "反編譯", stage_ai: "模型分析",
-  hdr_model: "模型", hdr_at: "位於", new: "新分析", latest: "回到最新一步",
+  hdr_model: "模型", hdr_at: "位於", new: "新分析", latest: "回到最新一步", pause: "暫停", resume: "繼續", paused: "已暫停", home_label: "回到首頁",
   packer_none: "未加殼", packer_upx: "UPX，已解開", upx_fixed_hdr: "UPX，已修復並解開", packer_upx_fixed: "UPX，header 被改過，已修復並解開", packer_other: "{0}，已解開", n_functions: "{0} 個函式", n_bytes: "{0} 位元組", bits: "{0} 位元", big: "大端序", little: "小端序",
   d_fetch: "來自 MalwareBazaar", d_ghidra: "{0} 個函式，{1} 秒", d_ghidra_cached: "{0} 個函式，沿用先前的分析", d_no_report: "模型沒有在步數或工具呼叫上限內交出報告", d_error: "模型階段中途出錯，沒有交出報告",
   p_decrypt: "解開壓縮檔", p_identify: "辨識檔案並檢查有沒有加殼", p_ghidra: "Ghidra 分析並反編譯中，{0} 秒",
@@ -211,10 +236,10 @@ zh: {
   h_net: "網路指標", role_c2: "C2", role_scan_receiver: "回報位址", role_decoy: "誘餌", h_enc: "設定的加密方式", h_creds_r: "內建的帳號與密碼字串", h_strings_r: "其他解出的字串", all_ok: "{0} 個全部已驗證", some_bad: "{0} 個裡有 {1} 個未驗證，已劃掉",
   h_attacks: "攻擊方式", h_diff: "和原版 Mirai 的差異", h_yara: "偵測規則", verified: "已驗證", unverified: "未驗證", rule_untested: "沒有測試", tally: "項檢查通過。每一格是一項。",
   fb_title: "模型沒有交出報告", fb_text: "以下是確定性工具單獨解出的結果，沒有經過模型判讀。", fb_none: "沒有找到設定表",
-  ck_c2: "C2", ck_scan_receiver: "回報位址", ck_decoy: "誘餌位址", ck_credential: "帳密字串", ck_string: "字串", ck_function: "函式位址", ck_rule: "偵測規則", ck_report: "報告格式", ck_technique: "ATT&CK 技術", ck_text: "報告文字", export_stix: "匯出 STIX 2.1", attack_note: "編號經過核對，對應關係是模型的判讀", valid_id: "編號有效", unknown_id: "查無此編號",
+  ck_c2: "C2", ck_scan_receiver: "回報位址", ck_decoy: "誘餌位址", ck_credential: "帳密字串", ck_string: "字串", ck_function: "函式位址", ck_rule: "偵測規則", ck_report: "報告格式", ck_technique: "ATT&CK 技術", ck_text: "報告文字", export_stix: "匯出 STIX 2.1", print: "列印 / PDF", sheet_title: "分析報告", k_run: "分析編號", written_other: "這份報告的敘述是模型用英文寫的，報告語言要在分析開始前選，切換介面語言不會翻譯它。", attack_note: "編號經過核對，對應關係是模型的判讀", valid_id: "編號有效", unknown_id: "查無此編號",
   why_address_not_seen: "位址沒有出現在任何工具輸出中", why_port_not_seen: "埠號沒有出現在工具輸出中", why_not_seen: "沒有出現在任何工具輸出中", why_no_function: "樣本裡沒有這個函式", why_no_technique: "MITRE ATT&CK 沒有這個編號", why_nothing_checked: "報告裡沒有任何可以驗證的項目", why_bad_address: "位址要寫成單純的 IP 或網域，埠號另外填", why_bad_shape: "這個欄位的格式不符合要求，內容已略過", why_rule_compile: "規則無法編譯", why_rule_slow: "規則沒有在時限內掃完，無法確認不會誤判", why_rule_no_match: "規則沒有命中樣本", why_rule_false_positive: "規則誤判了乾淨檔案",
   sha_ph: "貼上 MalwareBazaar 的 SHA256", sha_ph_nokey: "要用 SHA256 下載，先在 .env 設定 ABUSE_CH_AUTH_KEY", download: "下載並分析", bad_sha: "SHA256 是 64 個十六進位字元。",
-  h_runs: "過去的分析", runs_hint: "點一列重播", speed1: "原速", speed4: "4 倍速", speed16: "16 倍速", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
+  h_runs: "過去的分析", runs_hint: "點一列重播", speed_label: "重播速度", th_time: "時間", th_sample: "樣本", th_model: "模型", th_steps: "步數", th_took: "耗時", th_result: "結果", th_lang: "報告",
   h_samples: "隔離區裡的樣本", samples_hint: "點一列開始分析", th_cpu: "處理器", th_packer: "加殼", th_bytes: "位元組分佈", no_sample: "還沒選樣本", th_decomp: "反編譯", done: "已完成", notyet: "尚未反編譯", upx_fixed_short: "UPX，header 被改過", empty_inbox: "隔離區是空的。貼上 SHA256 下載，或照 README 建立測試樣本。",
   no_rows: "沒有結果。", note_keychar: "金鑰是字元 {0}，存放時會變成 0。含這個字元的設定如果沒有程式碼參照標出起點，可能被截短", note_keychar_decode: "金鑰是字元 {0}，存放時會變成 0，而存放的 0 在這裡會被當成字串結尾，所以含這個字元的字串會分成幾段顯示", report_lang: "報告語言", h_isolation: "分析容器的隔離檢查", iso_fail: "沒有通過", iso_unreadable: "有檔案或目錄沒辦法檢查", steps_took: "{0} 步，{1}", iso_ok: "隔離檢查 {0} 項全部通過", iso_bad: "隔離檢查沒有通過：{0}", iso_unknown: "隔離檢查：目前拿不到分析容器的結果",
   iso_no_network: "沒有網路", iso_not_root: "非 root", iso_no_capabilities: "沒有特權能力", iso_no_new_privileges: "不能提權", iso_readonly_root: "根檔案系統唯讀", iso_work_noexec: "工作目錄不能執行檔案", iso_nothing_runnable_at_rest: "硬碟上沒有可執行的樣本", iso_inbox_no_raw_elf: "隔離區沒有未加密的 ELF 檔（僅提醒）",
@@ -226,7 +251,7 @@ en: {
   map_hint: "Once an analysis starts, this shows what kinds of bytes each part of the sample holds and where the model has read.", lg_text: "printable text", lg_low: "other low bytes", lg_high: "high bytes", map_table: "config table",
   status_idle: "Idle", status_prep: "Starting", status_verified: "Verified", status_unverified: "Unverified items", status_failed: "Not finished", status_running: "Running", replay: "Replay",
   stage_fetch: "Download", stage_intake: "Identify and unpack", stage_ghidra: "Decompile", stage_ai: "Model analysis",
-  hdr_model: "model", hdr_at: "at", new: "New analysis", latest: "Jump to latest step",
+  hdr_model: "model", hdr_at: "at", new: "New analysis", latest: "Jump to latest step", pause: "Pause", resume: "Resume", paused: "Paused", home_label: "Back to the start page",
   packer_none: "not packed", packer_upx: "UPX, unpacked", upx_fixed_hdr: "UPX, repaired", packer_upx_fixed: "UPX with a tampered header, repaired and unpacked", packer_other: "{0}, unpacked", n_functions: "{0} functions", n_bytes: "{0} bytes", bits: "{0}-bit", big: "big-endian", little: "little-endian",
   d_fetch: "from MalwareBazaar", d_ghidra: "{0} functions in {1} s", d_ghidra_cached: "{0} functions, reused from an earlier analysis", d_no_report: "The model did not hand in a report within the step or tool-call limit", d_error: "The model stage failed before a report was handed in",
   p_decrypt: "Decrypting the archive", p_identify: "Identifying the file and checking for a packer", p_ghidra: "Ghidra is analysing and decompiling, {0} s",
@@ -248,10 +273,10 @@ en: {
   h_net: "Network indicators", role_c2: "C2", role_scan_receiver: "Report to", role_decoy: "Decoy", h_enc: "How the config is protected", h_creds_r: "Built-in user names and passwords", h_strings_r: "Other decoded strings", all_ok: "all {0} verified", some_bad: "{1} of {0} unverified, struck out",
   h_attacks: "Attack methods", h_diff: "Differences from stock Mirai", h_yara: "Detection rule", verified: "verified", unverified: "unverified", rule_untested: "not tested", tally: "checks passed. One cell per check.",
   fb_title: "The model did not hand in a report", fb_text: "What follows is what the deterministic extractor found on its own. No model has interpreted it.", fb_none: "No config table found",
-  ck_c2: "C2", ck_scan_receiver: "Report address", ck_decoy: "Decoy address", ck_credential: "Credential", ck_string: "String", ck_function: "Function address", ck_rule: "Detection rule", ck_report: "Report format", ck_technique: "ATT&CK technique", ck_text: "Report text", export_stix: "Export STIX 2.1", attack_note: "IDs are checked; the mapping is the model's reading", valid_id: "valid ID", unknown_id: "unknown ID",
+  ck_c2: "C2", ck_scan_receiver: "Report address", ck_decoy: "Decoy address", ck_credential: "Credential", ck_string: "String", ck_function: "Function address", ck_rule: "Detection rule", ck_report: "Report format", ck_technique: "ATT&CK technique", ck_text: "Report text", export_stix: "Export STIX 2.1", print: "Print / PDF", sheet_title: "Analysis report", k_run: "Run", written_other: "The model wrote the text of this report in Chinese. The report language is chosen before a run starts, and switching the interface does not translate it.", attack_note: "IDs are checked; the mapping is the model's reading", valid_id: "valid ID", unknown_id: "unknown ID",
   why_address_not_seen: "the address is in no tool output", why_port_not_seen: "the port is in no tool output", why_not_seen: "it is in no tool output", why_no_function: "the sample has no such function", why_no_technique: "MITRE ATT&CK has no technique with this ID", why_nothing_checked: "the report holds nothing that can be checked", why_bad_address: "the address must be a bare IP or host name, with the port given separately", why_bad_shape: "this field was not in the expected shape and was left out", why_rule_compile: "the rule does not compile", why_rule_slow: "the rule did not finish scanning in time, so false positives could not be ruled out", why_rule_no_match: "the rule does not match the sample", why_rule_false_positive: "the rule matches clean files",
   sha_ph: "Paste a SHA256 from MalwareBazaar", sha_ph_nokey: "Set ABUSE_CH_AUTH_KEY in .env to download by SHA256", download: "Download and analyse", bad_sha: "A SHA256 is 64 hexadecimal characters.",
-  h_runs: "Past analyses", runs_hint: "click a row to replay", speed1: "real time", speed4: "4x", speed16: "16x", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
+  h_runs: "Past analyses", runs_hint: "Click a row to replay it", speed_label: "Replay speed", th_time: "Time", th_sample: "Sample", th_model: "Model", th_steps: "Steps", th_took: "Took", th_result: "Result", th_lang: "Report",
   h_samples: "Samples in quarantine", samples_hint: "click a row to analyse", th_cpu: "CPU", th_packer: "Packer", th_bytes: "Byte map", no_sample: "No sample selected", th_decomp: "Decompiled", done: "done", notyet: "not decompiled yet", upx_fixed_short: "UPX, tampered header", empty_inbox: "Quarantine is empty. Paste a SHA256 to download a sample, or build the test fixtures as the README describes.",
   no_rows: "No results.", note_keychar: "The key is the character {0}, which is stored as a zero byte. An entry containing it can be cut short where no code reference marks its start", note_keychar_decode: "The key is the character {0}, which is stored as a zero byte, and a stored zero ends a string here. A string containing that character is shown in pieces", report_lang: "Report language", h_isolation: "Isolation of the analysis container", iso_fail: "failing", iso_unreadable: "a file or folder could not be checked", steps_took: "{0} steps, {1}", iso_ok: "All {0} isolation checks pass", iso_bad: "Isolation checks failing: {0}", iso_unknown: "Isolation checks: no result from the analysis container",
   iso_no_network: "no network", iso_not_root: "not root", iso_no_capabilities: "no capabilities", iso_no_new_privileges: "cannot gain privileges", iso_readonly_root: "read-only root", iso_work_noexec: "work directory is noexec", iso_nothing_runnable_at_rest: "no runnable sample on disk", iso_inbox_no_raw_elf: "no unencrypted ELF in quarantine (warning only)",
@@ -276,6 +301,7 @@ const h3 = (text, note) => { const h = el("h3", null, text); if (note) h.append(
 const kv = (pairs) => { const d = el("dl", "kv"); for (const [k, v] of pairs) if (v != null && v !== "") d.append(el("dt", null, k), el("dd", null, v)); return d; };
 const mmss = (s) => { s = Math.max(0, Math.floor(num(s))); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const short = (s, a = 12, b = 8) => { s = txt(s); return s.length > a + b + 1 ? s.slice(0, a) + "…" + s.slice(-b) : s; };
+const choose = (box, value) => { for (const b of box.children) b.setAttribute("aria-pressed", String(b.value === String(value))); };    // marks the option in force
 const dots = (...parts) => { const d = el("div"); parts.filter(Boolean).forEach((p, i) => { if (i) d.append(el("i", "dot", "•")); d.append(p); }); return d; };
 const cpu = (x) => str(x.machine) + " " + str(x.bits) + (x.endian === "big" ? " BE" : " LE");
 const packer = (p, brief) => { p = txt(p); return p === "none" ? t("packer_none") : p.startsWith("UPX (") ? t(brief ? "upx_fixed_short" : "packer_upx_fixed") : p === "UPX" ? (brief ? "UPX" : t("packer_upx")) : (brief || !p ? p : t("packer_other", p)); };
@@ -283,8 +309,8 @@ const packer = (p, brief) => { p = txt(p); return p === "none" ? t("packer_none"
 const OLD_KIND = { "C2": "c2", "回報位址": "scan_receiver", "誘餌位址": "decoy", "帳密字串": "credential", "字串": "string", "函式位址": "function", "偵測規則": "rule" };
 const checkKind = (c) => { const k = str(c.kind); return Object.hasOwn(OLD_KIND, k) ? OLD_KIND[k] : k; }, kindText = (c) => L[lang]["ck_" + checkKind(c)] || c.kind, whyText = (c) => txt(L[lang]["why_" + str(c.why)] || c.why) + (c.detail ? " " + str(c.detail) : "");
 
-const S = { run: null, preview: null, events: [], items: [], sel: -1, follow: true, map: null, table: null, live: false, sample: null, functions: null, stage: Object.create(null), status: ["status_idle", ""], replaying: false, report: null, fallback: null };
-let token = 0, clockBase = null, clockTimer = null, following = null, showingRun = false, homeState = null, homeSig = "", rate = 4;
+const S = { run: null, preview: null, events: [], items: [], sel: -1, follow: true, map: null, table: null, live: false, sample: null, functions: null, stage: Object.create(null), status: ["status_idle", ""], replaying: false, report: null, fallback: null, lang: null };
+let token = 0, clockBase = null, clockTimer = null, following = null, showingRun = false, homeState = null, homeSig = "", rate = 4, paused = false;
 
 /* ---------- byte map ---------- */
 function mapX(addr, w) {
@@ -370,8 +396,12 @@ function paintTop() {
     const x = S.preview; $("plate-name").textContent = short(x.name, 16, 10); $("plate-name").className = "name";
     if (x.machine) f.append(dots(cpu(x), packer(x.packer, true)), dots(t("n_bytes", num(x.size).toLocaleString())));
   } else { $("plate-name").textContent = t("no_sample"); $("plate-name").className = "name none"; }
-  $("trace-title").textContent = t(showingRun ? "title_trace" : "h_runs"); if (showingRun) $("rate").hidden = true;
-  const st = $("status"); st.textContent = (S.replaying && S.live ? t("replay") + " " : "") + t(S.status[0]); st.className = S.status[1];
+  // The replay controls: pause while a recording plays; play it again once the run on screen has ended, live or recorded; the speed for both.
+  const playing = S.replaying && S.live, over = showingRun && !S.live && !!S.run, listed = !showingRun && arr((homeState || {}).runs).length > 0;
+  $("trace-title").textContent = t(showingRun ? "title_trace" : "h_runs"); $("trace-hint").hidden = !listed;
+  $("pause").hidden = !playing; $("pause").textContent = t(paused ? "resume" : "pause"); $("again").hidden = !(playing || over); $("rate").hidden = !(playing || over || listed);
+  const st = $("status"); st.textContent = (playing ? t(paused ? "paused" : "replay") + " " : "") + t(S.status[0]); st.className = S.status[1] + (playing && paused ? " hold" : "");
+  $("home").title = t("home_label"); $("rate").title = t("speed_label"); $("rate").setAttribute("aria-label", t("speed_label"));
   $("lang").textContent = lang === "zh" ? "EN" : "中文"; $("lang").setAttribute("aria-label", lang === "zh" ? "Switch language to English" : "切換為中文");
 }
 function setStatus(key, cls) { S.status = [key, cls || ""]; paintTop(); }
@@ -527,9 +557,19 @@ function renderEvidence() {
 }
 
 /* ---------- report ---------- */
+// The head of the printed report. The screen does not show it: there the same facts stand above the panes.
+function sheet() {
+  const d = el("div", "only-print sheet"), s = S.sample || {}, checks = objs(((S.report || {}).verification || {}).checks);
+  const result = S.fallback ? t("status_failed") : t((S.report.verification || {}).ok ? "status_verified" : "status_unverified") + (lang === "zh" ? "，" : ", ") + checks.filter((c) => c.ok).length + " / " + checks.length + " " + t("tally").split(/[.。]/)[0];
+  d.append(el("p", "sheet-title", t("sheet_title")), kv([[t("th_sample"), s.name], ["SHA256", s.sha256], [t("k_cpu"), s.machine ? cpu(s) : null], [t("k_packer"), s.packer ? packer(s.packer) : null],
+    [t("k_size"), s.size != null ? t("n_bytes", num(s.size).toLocaleString()) : null], [t("th_model"), $("model").textContent], [t("k_run"), S.run],
+    [t("th_result"), result]]));
+  return d;
+}
 function renderReport() {
   const root = $("rep"), out = $("stix"); root.replaceChildren();
   out.hidden = !(S.report && S.run); if (S.run) out.href = "/api/stix?run=" + encodeURIComponent(S.run);
+  $("print").hidden = !(showingRun && (S.report || S.fallback)); if (S.report || S.fallback) root.append(sheet());
   if (S.fallback) {
     const cfg = S.fallback; root.append(el("p", "verdict", t("fb_title")), el("p", "summary", t("fb_text")));
     if (cfg && cfg.found) root.append(kv([[t("k_algo"), cfg.algorithm], [t("k_key"), cfg.key]]), table([t("th_addr"), t("th_kind"), t("th_text"), t("th_port")], entryRows(cfg.entries)));
@@ -550,6 +590,7 @@ function renderReport() {
   };
   const verdict = el("p", "verdict", L[lang]["fam_" + str(r.family)] || t("fam_unknown")); if (L[lang]["conf_" + str(r.confidence)]) verdict.append(el("small", null, t("conf_" + str(r.confidence))));
   root.append(verdict, el("p", "summary", r.summary || r.summary_zh || ""));
+  if (S.lang && S.lang !== lang) root.append(el("p", "aside", t("written_other")));
   const nets = [];
   for (const [kind, key] of [["c2", "c2"], ["scan_receiver", "scan_receiver"], ["decoy", "decoy_addresses"]])
     for (const ep of objs(r[key])) { const shown = ep.port ? str(ep.address) + ":" + str(ep.port) : ep.address; nets.push(finding(t("role_" + kind), shown, kind === "decoy" ? "decoy" : "net", look(kind, shown), ep.evidence)); }
@@ -574,7 +615,7 @@ function renderReport() {
 
 /* ---------- events ---------- */
 function apply(ev) {
-  if (ev.type === "meta") { showingRun = true; $("model").textContent = txt(ev.model); $("endpoint").textContent = txt(ev.endpoint);
+  if (ev.type === "meta") { showingRun = true; $("model").textContent = txt(ev.model); $("endpoint").textContent = txt(ev.endpoint); S.lang = ev.lang === "en" ? "en" : "zh";     // the language the model was asked to write in
   } else if (ev.type === "stage") {
     const id = str(ev.id), st = S.stage[id] = Object.assign(S.stage[id] || { t: ev.t }, { status: str(ev.status), functions: ev.functions, seconds: ev.seconds, cached: ev.cached, reason: ev.reason });
     if (typeof ev.detail === "string" && ev.detail) st.text = ev.detail;
@@ -616,12 +657,12 @@ function draw(ev) { try { apply(ev); } catch (e) { console.error(e); } }
 function feed(ev) { S.events.push(ev); draw(ev); }
 
 function resetView() {
-  Object.assign(S, { preview: null, items: [], sel: -1, follow: true, map: null, table: null, sample: null, functions: null, stage: Object.create(null), report: null, fallback: null });
+  Object.assign(S, { preview: null, items: [], sel: -1, follow: true, map: null, table: null, sample: null, functions: null, stage: Object.create(null), report: null, fallback: null, lang: null });
   $("trace").replaceChildren(); $("ev").replaceChildren(); $("ev-cmd").textContent = ""; $("ev-title").textContent = t("title_evidence"); $("latest").hidden = true; $("speed-seg").hidden = true;
   renderReport(); drawMap();
 }
 function clear() {
-  token++; S.run = null; S.events = []; S.live = false; S.replaying = false; clearInterval(clockTimer); clockBase = null; $("clock").textContent = "";
+  token++; paused = false; S.run = null; S.events = []; S.live = false; S.replaying = false; clearInterval(clockTimer); clockBase = null; $("clock").textContent = "";
   resetView(); S.status = ["status_idle", ""]; paintTop(); return token;
 }
 function applyStatic() {
@@ -654,14 +695,13 @@ function renderHome(s) {
   go.onclick = () => { const v = input.value.trim().toLowerCase(); if (!/^[0-9a-f]{64}$/.test(v)) { say("bad_sha"); return; } start("sha256", v); };
   box.append(input, go); const notice = el("div"); notice.id = "notice"; notice.setAttribute("role", "alert");
   const opts = el("div", "opts"), iso = s.isolation, failed = iso ? iso.filter((c) => !c.ok) : [];
-  const pick = el("select"), label = el("label", null, t("report_lang")); for (const [v, text] of [["zh", "中文"], ["en", "English"]]) { const o = el("option", null, text); o.value = v; pick.append(o); }
-  pick.value = reportLang || lang; pick.onchange = () => { reportLang = pick.value; store("perseus.report", reportLang); }; label.append(pick); opts.append(label);
+  const pick = el("span", "choice"), label = el("span", null, t("report_lang")); for (const [v, text] of [["zh", "中文"], ["en", "English"]]) { const b = el("button", null, text); b.value = v; pick.append(b); }
+  pick.setAttribute("role", "group"); pick.setAttribute("aria-label", t("report_lang")); choose(pick, reportLang || lang);
+  pick.onclick = (e) => { const b = e.target.closest("button"); if (b) { reportLang = b.value; store("perseus.report", reportLang); choose(pick, reportLang); } }; label.append(pick); opts.append(label);
   if (!iso || failed.length) opts.append(el("span", failed.length ? "no" : null, !iso ? t("iso_unknown") : t("iso_bad", failed.map((c) => t("iso_" + str(c.check))).join(lang === "zh" ? "、" : ", "))));
   ev.append(box, opts, notice);
   // left pane: past runs, one row each, click to replay
-  const sep = lang === "zh" ? "，" : ", ", list = $("trace"), sel = $("rate"); list.replaceChildren(); $("trace-empty").hidden = s.runs.length > 0;
-  sel.replaceChildren(); for (const [v, key] of [[1, "speed1"], [4, "speed4"], [16, "speed16"]]) { const o = el("option", null, t(key)); o.value = v; sel.append(o); }
-  sel.value = String(rate); sel.onchange = () => { rate = Number(sel.value); }; sel.hidden = !s.runs.length;
+  const sep = lang === "zh" ? "，" : ", ", list = $("trace"); list.replaceChildren(); $("trace-empty").hidden = s.runs.length > 0;
   for (const r of s.runs.slice(0, 30)) {
     const li = el("li", "pick run stage " + (r.status === "verified" ? "done" : r.status === "running" ? "running" : "failed")), body = el("div"), id = txt(r.id), dated = /^\d{8}-\d{6}/.test(id);
     body.append(el("div", "head", short(r.sample || "", 18, 8)), el("div", "why", txt(r.model) + sep + (r.lang === "en" ? "English" : "中文")),
@@ -706,19 +746,26 @@ async function replay(run) {
   let prev = 0;
   for (const ev of events) {
     await new Promise((r) => setTimeout(r, Math.min((num(ev.t) - prev) * 1000 / rate, 1200)));
+    while (paused && mine === token) await new Promise((r) => setTimeout(r, 100));
     if (mine !== token) return;
     prev = num(ev.t); $("clock").textContent = mmss(ev.t); feed(ev);
   }
+  if (S.live) { S.live = false; paintTop(); }       // a recording that stops before its last event is over all the same
 }
 async function start(source, value) { try { follow((await api("/api/run", { source, value, lang: reportLang || lang })).run); } catch (e) { say("err_start", e); } }
 
 $("new").onclick = home;
+$("home").onclick = (e) => { if (!location.search) { e.preventDefault(); home(); } };      // with ?replay= in the address, load the plain page instead
+$("pause").onclick = () => { paused = !paused; paintTop(); };
+$("again").onclick = () => { if (S.run) replay(S.run).catch(console.error); };
+choose($("rate"), rate); $("rate").onclick = (e) => { const b = e.target.closest("button"); if (b) { rate = Number(b.value); choose($("rate"), rate); } };
+$("print").onclick = () => window.print();       // the browser's own dialog, which also saves a PDF
 applyStatic(); clear(); $("trace-empty").hidden = false; refresh(); setInterval(() => { if (!showingRun) refresh(); }, 5000);
 // A link like /?replay=<run id>&rate=16&lang=en&step=5 opens straight into a recorded run.
 const wanted = new URLSearchParams(location.search);
 if (wanted.get("lang") === "zh" || wanted.get("lang") === "en") setLang(wanted.get("lang"));
 if (wanted.get("replay")) {
-  rate = Number(wanted.get("rate")) || 4;
+  rate = Number(wanted.get("rate")) || 4; choose($("rate"), rate);
   replay(wanted.get("replay")).then(() => {           // &step=N ends on that step instead of the last one
     const steps = S.items.filter((x) => x.kind === "step"), it = steps[Number(wanted.get("step")) - 1];
     if (it) { S.follow = false; select(S.items.indexOf(it)); it.li.scrollIntoView({ block: "center" }); }

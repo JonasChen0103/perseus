@@ -2,6 +2,7 @@
 
 GET  /                      the viewer
 GET  /fonts/...             its fonts, self-hosted
+GET  /logo.png              the emblem, which is also the tab icon
 GET  /api/state             model, inbox files, past runs, the active run
 GET  /api/events?run=&since= events of one run from index `since`
 GET  /api/stix?run=         the verified part of a finished run as a STIX 2.1 bundle
@@ -21,6 +22,7 @@ from . import client, llm, pipeline, stix
 
 PORT = 8765
 VIEWER = Path(__file__).with_name("viewer.html")
+LOGO = Path(__file__).with_name("logo.png")
 FONTS = Path("/app/fonts")          # built into the image, see docker/fonts.sh
 FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
 INBOX = Path("/inbox")
@@ -167,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/":
             self._send(200, VIEWER.read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/logo.png":
+            self._send(200, LOGO.read_bytes(), "image/png", "public, max-age=604800")
         elif url.path.startswith("/fonts/"):
             target = (FONTS / url.path[len("/fonts/"):]).resolve()
             if FONTS in target.parents and target.is_file() and target.suffix in FONT_TYPES:

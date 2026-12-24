@@ -235,6 +235,7 @@ def model_failures(name: str, sha: str) -> None:
         log.path.write_text('{"type": "sample", "sha256": "%s", "size": 1e999}\n{"type": "report", "report": '
                             '{"credential_strings": ["\\udcff"]}, "verification": {"checks": [{"kind": "credential", '
                             '"value": "\\udcff", "ok": true}]}, "t": -Infinity}\n' % sha, encoding="utf-8")
+        assert served("/logo.png")[0] == b"200" and served("/logo.png")[1].startswith(b"\x89PNG")       # the tab icon
         for path in ("/api/events?run=nan", "/api/stix?run=nan"):
             code, body = served(path)
             assert code == b"200" and b"?" in body and json.loads(body, parse_constant=_bare_word), path
