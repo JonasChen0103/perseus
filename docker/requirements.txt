@@ -1,6 +1,6 @@
 # The OpenAI SDK and all it depends on, at the exact versions of the tested image.
 # Written by `pip freeze` in the app container. To update, install the new openai version in a
-# scratch container, run `pip freeze` there and replace this list.
+# scratch container, run `pip freeze` there and replace this list. Installed with --no-deps.
 annotated-types==0.8.0
 anyio==4.16.0
 h11==0.16.0
@@ -15,3 +15,11 @@ sniffio==1.3.1
 truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
+
+# pytest and all it depends on, for the tests (tests/app). The app itself does not import them.
+# Updated the same way: `pip install pytest` in a scratch container, then `pip freeze`.
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.1
+pytest==9.2.0
