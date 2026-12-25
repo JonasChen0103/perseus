@@ -77,6 +77,12 @@ export function renderEvidence(select) {
         [t("k_size"), t("n_bytes", r.size)],
         [t("k_callers"), list(r.callers)],
         [t("k_callees"), list(r.callees)],
+        [
+          t("k_known"),
+          objs(r.known_calls)
+            .map((c) => str(c.written) + " = " + str(c.is))
+            .join("  "),
+        ],
         [t("k_note"), unusable(r) ? t("not_evidence") : null],
       ]),
       codeBlock(r.code, C_TOKEN),

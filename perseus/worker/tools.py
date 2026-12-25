@@ -8,7 +8,7 @@ import re
 import time
 
 from . import ToolError, ghidra, indicators, intake, isolation, mirai, rules, storage
-from .dump import clip, hex_addr, load, sha_of
+from .dump import FORMAT, clip, forget, hex_addr, load, sha_of
 from .storage import meta_of, store, unseal
 
 MAX_CODE = 6000  # characters of decompiled C per call; small on purpose, the model's context is limited
@@ -44,10 +44,12 @@ def t_analyze(a: dict, emit) -> dict:
     d = storage.CACHE / sha
     if meta_of(d) is None:
         raise ToolError("ingest the sample first")
-    cached = (d / "dump.json").exists()
+    # A dump of an older format lacks what the tools now read from it, so it counts as not there.
+    cached = (d / "dump.json").exists() and load(a).version == FORMAT
     t0 = time.time()
     if not cached:
         ghidra.run(d, emit)
+        forget(sha)  # the older dump, if that was in memory
     dump = load(a)
     return {
         "cached": cached,
@@ -102,6 +104,8 @@ def t_list_functions(a: dict, emit) -> dict:
             "callers": len(f["callers"]),
             "callees": len(f["callees"]),
         }
+        if f["addr"] in d.named:
+            row["is"] = d.named[f["addr"]]
         if f["xor_loop"]:
             row["xor_loop"] = True
         if f["repeat"]:
@@ -123,11 +127,15 @@ def t_decompile(a: dict, emit) -> dict:
     end = len(code) if len(code) - start <= MAX_CODE else code.rfind("\n", start, start + MAX_CODE) + 1
     if end <= start:  # a single line longer than one call may return
         end = start + MAX_CODE
+    # Which system call this function is, and which of the functions its code calls are which. Beside
+    # the code and never in it: the code is what the sample holds, the names are ours.
+    names = {"is": d.named.get(f["addr"]), "known_calls": d.known_calls(code[start:end], f["addr"])}
     out = {
         "function": hex_addr(f["addr"]),
         "size": f["size"],
         "callers": [hex_addr(x) for x in f["callers"][:20]],
         "callees": [hex_addr(x) for x in f["callees"][:30]],
+        **{k: v for k, v in names.items() if v},
         "code": code[start:end],
     }
     if end < len(code):

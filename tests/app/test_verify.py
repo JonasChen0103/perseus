@@ -25,6 +25,20 @@ def test_address_must_have_been_seen_whole():
     assert why({"c2": [{"address": "10.20.30.40"}, {"address": "gw.example.test"}]}) == ["", ""]  # after \n and \t
 
 
+def test_one_address_and_port_has_one_role():
+    """Which role is the model's reading. That it gave two is plain from the report alone."""
+    cnc, gw = {"address": "cnc.example.test", "port": 23}, {"address": "gw.example.test"}
+    assert why({"c2": [cnc], "scan_receiver": [cnc]}) == ["two_roles", "two_roles"]
+    assert why({"c2": [gw], "decoy_addresses": [gw]}) == ["two_roles", "two_roles"]
+    # a host name reads the same in any case: the first is refused for its second role, the second for its spelling
+    assert why({"c2": [gw], "decoy_addresses": [{"address": "GW.example.test"}]}) == ["two_roles", "address_not_seen"]
+    told = verify({"c2": [cnc], "decoy_addresses": [cnc]}, EVIDENCE, SHA)
+    assert not told["ok"] and "two roles" in feedback(told)
+    # the same host on another port is another service, and twice in one list is no contradiction
+    assert why({"c2": [cnc], "scan_receiver": [{"address": "cnc.example.test", "port": 80}]}) == ["", ""]
+    assert why({"c2": [cnc, cnc]}) == ["", ""]
+
+
 def test_port_must_be_in_the_table_or_in_the_code():
     assert why({"c2": [{"address": "cnc.example.test", "port": 2323}]}) == ["port_not_seen"]
     assert why({"c2": [{"address": "cnc.example.test", "port": 80}]}) == [""]  # htons(80) in the code

@@ -24,16 +24,11 @@ than two or three calls. Report what you could not establish instead.
 2. `extract_config`: the deterministic extractor. If `found` is true you now have the XOR key and
    the decoded table. The C2 is a `domain` or `ipv4` entry with a `port`. In stock Mirai the first
    such entry is the C2 and the second is the scan-report receiver.
-   Many forks keep no address in the table at all. If there is no such entry, call
-   `network_indicators`: it lists plaintext addresses and IPv4 addresses hard-coded as constants,
-   with the function that uses each. Then `decompile` those functions to decide:
-   - The C2 is the address put into a socket address just before the bot connects, next to a port.
-   - Stock Mirai plants a **decoy**: `main` stores a fake address first, and the real one is loaded
-     later (in stock code, inside a signal handler used as an anti-debugging trick). If you find two
-     addresses, work out which is which and report the other under `decoy_addresses`.
-   - `8.8.8.8` and similar are DNS resolvers, not the C2.
-   Say in `evidence` which function convinced you. If you cannot tell, report what you found with
-   `confidence: low` rather than guessing.
+   Many forks keep no address in the table, only ports: entries of kind `port`, listed in the order
+   they are stored. Take them in that order: the first is the C2's port and the second the
+   scan-report receiver's. The addresses are then elsewhere. Call `network_indicators`: it lists plaintext addresses and IPv4 addresses hard-coded
+   as constants, with the function that uses each. Then `decompile` those functions and decide by
+   the rules under "Which address is which" below.
 3. Confirm the structure with one look at the code, do not rely on strings alone. `extract_config`
    already names `table_init_function` (the function that fills the table by calling one helper
    dozens of times) and `credential_functions`. `decompile` the table function once and check that
@@ -53,11 +48,61 @@ than two or three calls. Report what you could not establish instead.
    does not finish scanning within the time limit is rejected.
 8. `submit_report`.
 
+## Which address is which
+
+A report has three places for an address, and "it is in the sample" is not enough to choose one.
+
+- `c2`: where the bot takes its commands from. One address, rarely two.
+- `scan_receiver`: where the scanner reports the devices it found. It is the address used inside
+  the function that registers the credentials, and its port is the table's second `port` entry.
+- `decoy_addresses`: every other address the sample holds that is not where commands come from.
+
+**Stock Mirai plants a fake C2, and most forks keep the trick.** Look for both halves:
+
+1. Early in `main`, before it calls the table function, a socket address is filled in: family `2`,
+   a port and an address constant. In stock Mirai this is the FAKE address.
+2. A small function, which `main` calls through a pointer just before it connects, writes the SAME
+   socket address again: it unlocks a table entry, turns a plaintext string into an address (or
+   resolves a domain from the table), reads a two-byte port from the table and stores both. That
+   one is the REAL C2. `network_indicators` shows this function as a user of the plaintext address,
+   and a `port` entry in the table is its other half.
+
+If you find both, the address the small function writes is the C2, with the table's first `port`
+entry as its port, and the address `main` wrote first goes under `decoy_addresses`. If the small
+function does not exist and the table holds no `port` entry, the address in `main` is the C2.
+
+Do not work the ports out again from the number a function passes when it reads the table. That
+number is an entry's id, not its position in the list, and matching the two takes more calls than
+you have. The stored order is the rule: first `port` entry for the C2, second for the scan-report
+receiver. Say in `evidence` that the port is assigned by stock order.
+
+More rules:
+
+- Say what the code does with an address only as far as you can see it. A `decompile` result lists
+  `known_calls`: the one system call that a small function it calls makes, also when the call goes
+  through a `PTR_FUN_...` pointer. Write "connects", "binds", "sends" or "receives" only if
+  `known_calls` or the code itself shows that call. If the function is not named there, write that
+  the address is passed to it, and do not name the call. Not every call can be named: one that is
+  missing from `known_calls` may still be made.
+- An address the bot only sends to is not shown to be a C2. A C2 is read from: look for a receive
+  after the connect, or a loop that handles commands. A sample can contact many addresses to hide
+  the one that matters. Addresses in the documentation ranges (`192.0.2.x`, `198.51.100.x`,
+  `203.0.113.x`), addresses no function uses, and requests that carry a marker such as `decoy` are
+  decoys.
+- If nothing is read from any address, say that no command channel was found, give the best
+  candidate with `confidence: low`, and list the others as decoys with what is sent to each.
+- Every address the code uses goes into exactly one of the three lists. Do not leave one out, and
+  do not call the same address a C2 in one field and a decoy in another, the summary included.
+- `8.8.8.8` and similar are DNS resolvers. Leave them out.
+
+Say in `evidence` which function convinced you.
+
 ## When `extract_config` finds nothing
 
 - It says the strings are **plaintext**: the sample does not encrypt its config. This is common.
-  Use `network_indicators` for the addresses and `strings` for the rest, then decide from the code
-  which address is the C2. It may be a different family (for example Gafgyt); say so if it is.
+  Use `network_indicators` for the addresses and `strings` for the rest, then decide which address
+  is the C2 by the rules under "Which address is which". It may be a different family (for example
+  Gafgyt); say so if it is.
 - Otherwise the variant changed the cipher. Find the decoding routine yourself:
   `list_functions sort: xor`, `decompile` candidates, look for the key constant and the data it is
   applied to, then test your hypothesis with `try_decode`. A correct key gives readable strings.

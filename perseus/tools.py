@@ -126,7 +126,11 @@ def schema(lang: str = "zh") -> list[dict]:
         ),
         fn(
             "decompile",
-            "Decompiled C of one function, by its entry address or any address inside it.",
+            "Decompiled C of one function, by its entry address or any address inside it. Where the code calls "
+            "a libc wrapper that makes exactly one system call, known_calls in the result says which: 'written' "
+            "is the function as the code writes it (FUN_..., or a PTR_FUN_... pointer slot), 'is' the system "
+            "call, e.g. connect. An 'is' on the result itself says the same of the function shown. These names "
+            "are the tool's own, not strings of the sample.",
             {"addr": _ADDR, "offset": {"type": "integer", "description": "continue a truncated listing"}},
             ("addr",),
         ),
