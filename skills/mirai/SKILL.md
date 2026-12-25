@@ -79,10 +79,11 @@ receiver. Say in `evidence` that the port is assigned by stock order.
 More rules:
 
 - Say what the code does with an address only as far as you can see it. A `decompile` result lists
-  `known_calls`: which system call a called function is, also when the call goes through a
-  `PTR_FUN_...` pointer. Write "connects", "binds", "sends" or "receives" only if `known_calls` or
-  the code itself shows that call. If the function is not named there, write that the address is
-  passed to it, and do not name the call.
+  `known_calls`: the one system call that a small function it calls makes, also when the call goes
+  through a `PTR_FUN_...` pointer. Write "connects", "binds", "sends" or "receives" only if
+  `known_calls` or the code itself shows that call. If the function is not named there, write that
+  the address is passed to it, and do not name the call. Not every call can be named: one that is
+  missing from `known_calls` may still be made.
 - An address the bot only sends to is not shown to be a C2. A C2 is read from: look for a receive
   after the connect, or a loop that handles commands. A sample can contact many addresses to hide
   the one that matters. Addresses in the documentation ranges (`192.0.2.x`, `198.51.100.x`,
