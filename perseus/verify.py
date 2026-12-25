@@ -9,7 +9,7 @@ Results carry codes, not prose, so the viewer can show them in any language:
   kind: c2 | scan_receiver | decoy | credential | string | function | technique | rule | text | report
   at  : the report item the check is about, as "field/index" ("c2/0", "credential_strings/3",
         "yara_rule"). A check of the free text or of the report as a whole has none.
-  why : address_not_seen | port_not_seen | not_seen | no_function | no_technique | bad_address |
+  why : address_not_seen | port_not_seen | not_seen | no_function | no_technique | bad_address | two_roles |
         bad_shape | nothing_checked | rule_compile | rule_slow | rule_no_match | rule_false_positive
 """
 
@@ -30,6 +30,8 @@ WHY = {
     "no_function": "the sample has no function at that address",
     "no_technique": "MITRE ATT&CK has no technique with that ID",
     "bad_address": "give a bare IPv4 address or host name, and the port in its own field",
+    "two_roles": "the same address and port is listed under two roles; it is the C2, the scan-report "
+    "receiver or a decoy, so keep it in one list",
     "bad_shape": "this field is not in the shape the submit_report schema asks for",
     "nothing_checked": "the report holds nothing that can be checked: put addresses, strings and techniques "
     "in their own fields, not in the summary",
@@ -199,6 +201,13 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
     for field in misshapen:
         add("report", field, False, "bad_shape")
 
+    # One address and port has one role. Which role is the model's reading, but that it gave two is
+    # plain from the report alone.
+    lists: dict[tuple, set[str]] = {}
+    for _, key in ENDPOINTS:
+        for ep in report[key]:
+            lists.setdefault((ep["address"].lower(), ep.get("port")), set()).add(key)
+
     for kind, key in ENDPOINTS:
         for i, ep in enumerate(report[key]):
             addr, port = ep["address"], ep.get("port")
@@ -209,6 +218,8 @@ def verify(report, evidence: dict, sha256: str, call=client.call) -> dict:
                 if not _seen(addr, text)
                 else "port_not_seen"
                 if port and not _port_seen(port, evidence)
+                else "two_roles"
+                if len(lists[(addr.lower(), port)]) > 1
                 else ""
             )
             add(kind, f"{addr}:{port}" if port else addr, not why, why, at=f"{key}/{i}")
