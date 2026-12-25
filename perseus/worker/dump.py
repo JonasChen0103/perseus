@@ -87,6 +87,13 @@ class Dump:
             table_fn = [f for f, n in users("entries").most_common(1) if n >= 4]
             if table_fn:
                 res["table_init_function"] = hex_addr(table_fn[0])
+            # A port standing on its own is two bytes: it is an entry only if the function that
+            # fills the table is the one that refers to it.
+            res["entries"] = [
+                e
+                for e in res["entries"]
+                if e["kind"] != "port" or (table_fn and table_fn[0] in self.data_refs.get(e["addr"], []))
+            ]
             cred_fns = {f for f, n in users("other_decoded_strings").items() if n >= 4}
             if cred_fns:
                 res["credential_functions"] = [hex_addr(f) for f in sorted(cred_fns)]
