@@ -7,9 +7,20 @@
 Strings are stored with their terminator, so each stored entry ends with the key byte.
 Ports are two bytes in network byte order.
 
+A fork that keeps its C2 as a plaintext address or a constant in the code often still keeps the two
+ports in the table, in the same order.
+
 Order of the first entries: C2 domain, C2 port (23), scan-report domain, scan-report port (48101),
 then strings such as `listening tun0`, `/proc/`, `/exe`, `/fd`, `/maps`, `/status`,
 `TSource Engine Query`, `/dev/watchdog`, `shell`, `enable`, `system`, `sh`, `/bin/busybox MIRAI`.
+
+## The fake C2 (`main.c`)
+
+`main` first fills the global socket address with `FAKE_CNC_ADDR` and `FAKE_CNC_PORT`. The real
+address is written by `resolve_cnc_addr`, which reads the C2 domain and port from the table. `main`
+reaches it only through the pointer `resolve_func`, which a `SIGTRAP` handler sets: under a debugger
+the signal never arrives and the bot connects to the fake address. `establish_connection` calls
+`resolve_func` if it is set, then connects.
 
 ## Scanner (`scanner.c`)
 

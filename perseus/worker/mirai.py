@@ -75,10 +75,14 @@ def _net(text: bytes) -> str | None:
     return "domain" if _DOMAIN.fullmatch(text) else None
 
 
-def _table_entries(start: int, data: bytes, dec: bytes, key: int, refs: list[int]) -> list[dict]:
+def _table_entries(
+    start: int, data: bytes, dec: bytes, key: int, refs: list[int], taken: set[int] | None = None
+) -> list[dict]:
     """Table entries are stored with their terminator encrypted, so each one ends with the key byte
     followed by the literal's own zero. Scanning is done on the decoded bytes: a plaintext byte equal
-    to the key is stored as zero and must not be mistaken for the end of a string."""
+    to the key is stored as zero and must not be mistaken for the end of a string.
+
+    taken collects where the ports that were given to an address are stored."""
     out = []
     term = bytes([key, 0])
     p = data.find(term, 1)
@@ -111,9 +115,28 @@ def _table_entries(start: int, data: bytes, dec: bytes, key: int, refs: list[int
                     if data[q]:
                         if data[q + 1] and not data[q + 2]:
                             entry["port"] = int.from_bytes(dec[q : q + 2], "big")
+                            if taken is not None:
+                                taken.add(start + q)
                         break
             out.append(entry)
         p = data.find(term, p + 1)
+    return out
+
+
+def _port_entries(start: int, data: bytes, dec: bytes, key: int, refs: list[int], taken: set[int]) -> list[dict]:
+    """Ports that stand in the table on their own. Many forks keep the C2's address elsewhere (a
+    plaintext string, a constant in the code) and only its port in the table: a literal of exactly
+    two bytes, in network byte order, with no encrypted terminator. Two bytes are too little to
+    tell from chance, so only those that code refers to are taken."""
+    out = []
+    for addr in refs[bisect.bisect_left(refs, start) : bisect.bisect_left(refs, start + len(data) - 2)]:
+        i = addr - start
+        # Compilers for some CPUs pack the literals with nothing between them, so what stands in front
+        # says nothing; that code refers to this very address says it is where a literal starts.
+        whole = data[i + 2] == 0 and (data[i] or data[i + 1])
+        # a second byte equal to the key is an encrypted terminator: that is a string of one character
+        if whole and data[i + 1] != key and addr not in taken:
+            out.append({"addr": addr, "text": "", "kind": "port", "port": int.from_bytes(dec[i : i + 2], "big")})
     return out
 
 
@@ -138,9 +161,11 @@ def extract(blocks: list[tuple[int, bytes]], refs: list[int] | None = None) -> d
 
     table = _xor_table(key)
     entries: list[dict] = []
+    ports: list[dict] = []
     others: list[dict] = []
+    taken: set[int] = set()
     for start, data in blocks:
-        entries += _table_entries(start, data, data.translate(table), key, refs)
+        entries += _table_entries(start, data, data.translate(table), key, refs, taken)
         # Credentials are stored without an encrypted terminator and read with strlen, so for them
         # a stored zero really is the end.
         pos = 0
@@ -157,6 +182,10 @@ def extract(blocks: list[tuple[int, bytes]], refs: list[int] | None = None) -> d
     lo, hi = (min(anchors) - TABLE_MARGIN, max(anchors) + TABLE_MARGIN) if anchors else (0, -1)
     kept = [e for e in entries if lo <= e["addr"] <= hi]
     others = [o for o in others if lo - STRING_AREA <= o["addr"] <= hi + STRING_AREA]
+    for start, data in blocks:
+        if start <= hi and start + len(data) >= lo:
+            ports += _port_entries(start, data, data.translate(table), key, refs, taken)
+    kept = sorted(kept + [p for p in ports if lo <= p["addr"] <= hi], key=lambda e: e["addr"])
 
     res = {
         "found": True,

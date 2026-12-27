@@ -59,6 +59,22 @@ def test_with_code_references_every_entry_is_exact():
     assert {"TSource Engine Query", "GET /index", "cnc.example.test"} <= set(texts), texts
 
 
+def test_port_standing_on_its_own_is_an_entry_if_code_refers_to_it():
+    """A fork that keeps the C2's address elsewhere still keeps its port in the table."""
+    lone = enc((9931).to_bytes(2, "big")) + b"\0\0" + enc((42421).to_bytes(2, "big")) + b"\0\0"
+    image, port_of_cnc = lone + TABLE, 0x80000 + len(lone) + 2 + len(b"cnc.example.test") + 2
+    ports = lambda refs: [  # noqa: E731
+        (e["addr"], e["port"]) for e in extract([(0x80000, image)], refs)["entries"] if e["kind"] == "port"
+    ]
+    assert ports([0x80000, 0x80004]) == [(0x80000, 9931), (0x80004, 42421)]
+    assert ports([0x80004]) == [(0x80004, 42421)]  # two bytes nobody refers to may be anything
+    assert ports([]) == []
+    # the port that belongs to the address in front of it is that entry's, and is not listed twice
+    assert ports([port_of_cnc]) == []
+    texts = [e["text"] for e in extract([(0x80000, image)], [0x80000, 0x80004])["entries"]]
+    assert "cnc.example.test" in texts and "sh" in texts, texts  # and the strings are found as before
+
+
 def test_no_table_where_no_key_reveals_one():
     assert not extract([(0, bytes(range(256)) * 8)])["found"]
 

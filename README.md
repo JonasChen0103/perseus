@@ -97,6 +97,8 @@ one. An address must be a bare IPv4 address or host name, and a port must come f
 table or from decompiled code. An IPv4 address written into the summary or another free-text
 field, which includes the name of an attack method and the text of the YARA rule, is checked like
 any other. A report with nothing that can be checked is rejected instead of counting as verified.
+So is one that lists the same address and port under two roles, as the C2 and as a decoy for
+example: which of the two is right is the model's reading, but that both were given is plain.
 
 The names and keywords the decompiler writes into its C, such as `FUN_00401276`, `local_18` or
 `undefined4`, are part of the decompiled code and pass as strings too. They are no finding about
@@ -265,7 +267,8 @@ python -m pip install --no-deps -r docker/requirements.txt
 python -m pytest
 
 # The worker's side: storage format, isolation checks, intake limits, the time limits for rules
-# and Ghidra. Needs the worker's tools, so it runs in the worker container. Takes under a minute
+# and Ghidra, the names of system calls. Needs the worker's tools, so it runs in the worker
+# container. Takes about three minutes
 docker compose exec worker python3 -m pytest tests/worker
 
 # The app's side, and end to end with a scripted stand-in for the model: worker, Ghidra, tools,
@@ -325,11 +328,11 @@ All of them are read-only.
 | Tool | Returns |
 |---|---|
 | `sample_info` | CPU, packer, sizes, memory layout |
-| `extract_config` | XOR key, decoded table, credential strings and the function that fills the table, or the reason extraction failed |
+| `extract_config` | XOR key, decoded table (strings, addresses, and ports that stand in it alone), credential strings and the function that fills the table, or the reason extraction failed |
 | `network_indicators` | Plaintext addresses and IPv4 addresses hard-coded as constants, with the functions that use them |
 | `search_code` | Lines of decompiled code containing a substring |
-| `list_functions` | Functions ranked by size, callers, XOR loops, or repeated calls to one helper |
-| `decompile` | Decompiled C of one function |
+| `list_functions` | Functions ranked by size, callers, XOR loops, or repeated calls to one helper. A small function that makes exactly one system call is named after it |
+| `decompile` | Decompiled C of one function, with the system call behind each called function that is known to make exactly one (`known_calls`), also for calls through a pointer table |
 | `strings`, `xrefs` | Strings and cross-references |
 | `read_bytes` | Hexdump at an address, and the strings those bytes are part of |
 | `try_decode` | XOR-decoding of a byte range with a key of 1 to 4 bytes that the model proposes. Evidence only with the key `extract_config` found, and only near the table it found |
@@ -442,6 +445,15 @@ Known limits:
 - Verification proves that a value is present in the binary. It does not prove the role the model
   assigns to it, for example which of two addresses is the C2 and which is a decoy. Treat role
   assignments as the model's reading of the code and check the cited function.
+- A system call is named only where that is certain: for a small function that makes exactly one
+  known call, on 32-bit ARM, MIPS (o32), x86, PowerPC, SPARC, SuperH and m68k, and on x86-64. Other
+  CPUs get no names, and neither does a function the rule does not fit, so a call that is not named
+  may still be made. The name is the system call's, which is not always the libc function's: a
+  function that closes a file stream is named `close` as well.
+- A port that stands alone in the table is given to the C2 or to the scan-report receiver by the
+  order in which the two are stored, as in stock Mirai. A fork that stores them the other way
+  round gets them swapped, and the report says that the port was assigned by order. On PowerPC the
+  extractor finds no such ports, because the disassembler records no reference to them there.
 - An ATT&CK ID is checked to exist. That the technique describes the sample is not checked.
 - In free text only IPv4 addresses are checked, and only in their plain form: one written as
   `203.0.113[.]7` or with spaces in it is not recognised. A host name the model writes into the

@@ -13,6 +13,7 @@ One module to a job:
   ghidra     runs Ghidra headless on a stored sample and keeps what it exports
   dump       one analysed sample in memory: Ghidra's export and the memory image
   mirai      the deterministic extractor of the config table
+  syscalls   which system call a small libc wrapper makes: the kernel's numbers, and when a name is certain
   indicators addresses outside that table: plaintext strings and constants in code
   rules      a YARA rule tried on the sample and on clean files, within a time limit
   tools      one handler for each tool name of the protocol
