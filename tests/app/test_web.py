@@ -131,3 +131,23 @@ def test_log_that_somebody_edited_can_lack_any_field_of_an_event(runs):
     (runs / "old" / "events.jsonl").write_text(edited)
     assert [(r["status"], r["steps"], r["seconds"]) for r in web._runs() if r["id"] == "old"] == [("failed", 0, 0)]
     assert get("/api/stix?run=old")[0] == 404
+
+
+def test_viewer_shows_the_label_for_the_configured_model_and_the_log_keeps_its_name(runs, monkeypatch, tmp_path):
+    for run, model in (("now", "scripted"), ("before", "another")):  # "scripted": the model of conftest's CONFIG
+        (runs / run).mkdir()
+        (runs / run / "events.jsonl").write_text('{"type": "meta", "model": "%s"}\n' % model)
+    monkeypatch.setattr(web, "INBOX", tmp_path)
+    monkeypatch.setattr(client, "call", lambda tool, **kw: {"samples": [], "checks": []})
+    monkeypatch.setenv("PERSEUS_MODEL", "scripted")
+
+    def shown() -> tuple:
+        state = web._state()
+        return state["model"], {r["id"]: r["model"] for r in state["runs"]}, web._events("now")[0]["model"]
+
+    monkeypatch.setenv("PERSEUS_MODEL_LABEL", " ")  # blank is not set
+    assert shown() == ("scripted", {"now": "scripted", "before": "another"}, "scripted")
+    monkeypatch.setenv("PERSEUS_MODEL_LABEL", "\u6211\u7684\u6a21\u578b v1")
+    label = "\u6211\u7684\u6a21\u578b v1"
+    assert shown() == (label, {"now": label, "before": "another"}, label)
+    assert "scripted" in (runs / "now" / "events.jsonl").read_text()

@@ -40,10 +40,21 @@ _lock = threading.Lock()
 _active: str | None = None
 
 
+def _shown(model):
+    """The name the viewer gives a model: PERSEUS_MODEL_LABEL, if set, for the configured one. Any
+    other keeps its own, so a run made with an earlier model does not pass for one of this model."""
+    label = os.environ.get("PERSEUS_MODEL_LABEL", "").strip()
+    return label if label and model == os.environ.get("PERSEUS_MODEL") else model
+
+
 def _events(run_id: str, since: int = 0) -> list[dict]:
     if not _RUN_ID.fullmatch(run_id) or not (events.RUNS / run_id / "events.jsonl").is_file():
         return []
-    return events.read_events(run_id, since)
+    evs = events.read_events(run_id, since)
+    for e in evs:
+        if e.get("type") == "meta" and "model" in e:
+            e["model"] = _shown(e["model"])  # on the way out only: the log keeps the real name
+    return evs
 
 
 def _runs() -> list[dict]:
@@ -107,7 +118,7 @@ def _isolation() -> list[dict] | None:
 def _state() -> dict:
     try:
         cfg = llm.config()
-        model, endpoint = cfg["model"], cfg["host"]
+        model, endpoint = _shown(cfg["model"]), cfg["host"]
     except llm.LLMError as e:
         model, endpoint = "", str(e)
     return {

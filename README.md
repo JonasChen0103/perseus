@@ -207,6 +207,7 @@ Settings live in `.env`, which git ignores.
 | `PERSEUS_BASE_URL` | Base URL of the endpoint, for example `http://host.docker.internal:1234/v1` for LM Studio on the same machine |
 | `PERSEUS_API_KEY` | Key or token for that endpoint, if it needs one |
 | `PERSEUS_MODEL` | Model name as the endpoint lists it |
+| `PERSEUS_MODEL_LABEL` | Optional. The name the viewer shows for that model, also in past runs made with it. Unset shows `PERSEUS_MODEL`. The endpoint and the logs in `runs/` always get the real name |
 | `ABUSE_CH_AUTH_KEY` | Optional. Free key from <https://auth.abuse.ch/>, needed to download samples by SHA256 |
 | `PERSEUS_MAX_STEPS` | Maximum model turns per run. Default 30. A run also ends once it has made three times as many tool calls |
 | `PERSEUS_CONTEXT_CHARS` | Conversation size, in characters, before old tool output is trimmed. Default 60000. The tool definitions and the playbook come on top of it, so the default needs a context length of about 32k tokens. Lower it for a smaller context |
