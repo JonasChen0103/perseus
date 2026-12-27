@@ -150,6 +150,7 @@ docker run --rm -v perseus_inbox:/out perseus-fixture
 | `PERSEUS_BASE_URL` | 端點的 base URL，例如同一台機器上的 LM Studio 是 `http://host.docker.internal:1234/v1` |
 | `PERSEUS_API_KEY` | 端點的金鑰或 token，端點不需要就留空 |
 | `PERSEUS_MODEL` | 模型名稱，寫法要和端點列出的一致 |
+| `PERSEUS_MODEL_LABEL` | 選填，網頁上顯示的模型名稱，過去用同一個模型跑的分析也會一起改；不設定就顯示 `PERSEUS_MODEL`。送給端點的和 `runs/` 紀錄裡的都還是真正的名稱 |
 | `ABUSE_CH_AUTH_KEY` | 選填，用 SHA256 下載樣本時才需要，可到 <https://auth.abuse.ch/> 免費申請 |
 | `PERSEUS_MAX_STEPS` | 每次分析中模型最多能進行的回合數，預設 30；工具呼叫累計到回合數上限的三倍時，分析也會結束 |
 | `PERSEUS_CONTEXT_CHARS` | 對話累積到多少字元後開始裁掉舊的工具輸出，預設 60000。工具定義和分析手冊另外佔用空間，所以預設值需要約 32k tokens 的 context 長度，context 較小時請調低 |
