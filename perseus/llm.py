@@ -3,8 +3,9 @@
 Configured only through the environment:
   PERSEUS_BASE_URL   e.g. http://host.docker.internal:1234/v1  or  https://<your-host>/v1
   PERSEUS_API_KEY    key or token for that endpoint
-  PERSEUS_MODEL      model name as that endpoint lists it (PERSEUS_MODEL_LABEL, the name the viewer
-                     shows for it, is read in web.py and never sent)
+  PERSEUS_MODEL      model name as that endpoint lists it
+PERSEUS_MODEL_LABEL and PERSEUS_ENDPOINT_LABEL, the names the viewer shows instead, are read in web.py
+and never used here.
 """
 
 from __future__ import annotations
