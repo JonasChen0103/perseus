@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from perseus import client, web
+from perseus import client, llm, web
 
 
 class Wire:
@@ -151,3 +151,27 @@ def test_viewer_shows_the_label_for_the_configured_model_and_the_log_keeps_its_n
     label = "\u6211\u7684\u6a21\u578b v1"
     assert shown() == (label, {"now": label, "before": "another"}, label)
     assert "scripted" in (runs / "now" / "events.jsonl").read_text()
+
+
+def test_viewer_shows_the_label_for_the_configured_endpoint_and_the_log_keeps_its_host(runs, monkeypatch, tmp_path):
+    here = "no model involved"  # the host of conftest's CONFIG
+    for run, host in (("now", here), ("before", "another.test")):
+        (runs / run).mkdir()
+        (runs / run / "events.jsonl").write_text('{"type": "meta", "endpoint": "%s"}\n' % host)
+    monkeypatch.setattr(web, "INBOX", tmp_path)
+    monkeypatch.setattr(client, "call", lambda tool, **kw: {"samples": [], "checks": []})
+
+    def shown() -> list:
+        return [web._state()["endpoint"], *(web._events(run)[0]["endpoint"] for run in ("now", "before"))]
+
+    monkeypatch.setenv("PERSEUS_ENDPOINT_LABEL", " ")  # blank is not set
+    assert shown() == [here, here, "another.test"]
+    monkeypatch.setenv("PERSEUS_ENDPOINT_LABEL", "My server")
+    assert shown() == ["My server", "My server", "another.test"]
+    assert here in (runs / "now" / "events.jsonl").read_text()
+
+    def unset():
+        raise llm.LLMError("not set")
+
+    monkeypatch.setattr(llm, "config", unset)  # the reason is shown, not the label
+    assert shown() == ["not set", here, "another.test"]

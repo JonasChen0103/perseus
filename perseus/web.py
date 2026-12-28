@@ -40,21 +40,29 @@ _lock = threading.Lock()
 _active: str | None = None
 
 
-def _shown(model):
-    """The name the viewer gives a model: PERSEUS_MODEL_LABEL, if set, for the configured one. Any
-    other keeps its own, so a run made with an earlier model does not pass for one of this model."""
-    label = os.environ.get("PERSEUS_MODEL_LABEL", "").strip()
-    return label if label and model == os.environ.get("PERSEUS_MODEL") else model
+def _shown(names: dict) -> dict:
+    """`names` with the labels the viewer shows, where they are set, for the configured model and the
+    host of its endpoint. Any other keeps its own name, so a run made with an earlier model or
+    endpoint does not pass for one of these."""
+    try:
+        host = llm.config()["host"]
+    except llm.LLMError:
+        host = ""
+    for key, real, setting in (
+        ("model", os.environ.get("PERSEUS_MODEL"), "PERSEUS_MODEL_LABEL"),
+        ("endpoint", host, "PERSEUS_ENDPOINT_LABEL"),
+    ):
+        label = os.environ.get(setting, "").strip()
+        if label and real and names.get(key) == real:
+            names = {**names, key: label}
+    return names
 
 
 def _events(run_id: str, since: int = 0) -> list[dict]:
     if not _RUN_ID.fullmatch(run_id) or not (events.RUNS / run_id / "events.jsonl").is_file():
         return []
-    evs = events.read_events(run_id, since)
-    for e in evs:
-        if e.get("type") == "meta" and "model" in e:
-            e["model"] = _shown(e["model"])  # on the way out only: the log keeps the real name
-    return evs
+    # Labels are put in on the way out only: the log keeps the real names.
+    return [_shown(e) if e.get("type") == "meta" else e for e in events.read_events(run_id, since)]
 
 
 def _runs() -> list[dict]:
@@ -118,12 +126,11 @@ def _isolation() -> list[dict] | None:
 def _state() -> dict:
     try:
         cfg = llm.config()
-        model, endpoint = _shown(cfg["model"]), cfg["host"]
+        names = _shown({"model": cfg["model"], "endpoint": cfg["host"]})
     except llm.LLMError as e:
-        model, endpoint = "", str(e)
+        names = {"model": "", "endpoint": str(e)}
     return {
-        "model": model,
-        "endpoint": endpoint,
+        **names,
         "abuse_key": bool(os.environ.get("ABUSE_CH_AUTH_KEY")),
         "samples": _samples(),
         "runs": _runs(),
